@@ -1,0 +1,11 @@
+llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.14.4 cudart [] entries 17
+llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.16.0 cudart [] entries 17
+llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.25.2 cudart [] entries 18
+llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.23.1 cudart [] entries 18
+llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.24.0 cudart [] entries 18
+llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.25.2 cudart [] entries 18
+llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.27.1 cudart [] entries 18
+llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.28.2 cudart [] entries 18
+lemonade devices Available devices:
+  Vulkan0: NVIDIA GeForce RTX 3090 (24822 MiB, 22337 MiB free)
+ 

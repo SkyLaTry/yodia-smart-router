@@ -1,0 +1,35 @@
+npm notice run yodia-smart-router@0.1.0 test
+npm notice run node --test dist/router/src/*.test.js dist/router/src/math/*.test.js dist/mcp/src/*.test.js
+✔ HITL pending + reply roundtrip (1.868501ms)
+✔ catalog registers and discovers engine models (2.955942ms)
+✔ resolveLlamaServerBinary finds something on this machine (646.393708ms)
+✔ DRAFT_PROFILES non-empty (0.957694ms)
+✔ resolveDraftModel source is env|catalog|auto|none (0.628301ms)
+✔ coalesceReasoningContent fills empty content (0.819683ms)
+✔ normalizeChatCompletionJson maps reasoning (0.235506ms)
+✔ readGgufMeta parses TinyLlama smoke if present (136.050913ms)
+✔ planLoad cpu-only zeros gpu layers (1.348886ms)
+✔ planLoad GPU best context grows past 8k toward model max (0.273548ms)
+✔ planLoad marks fitless when weights exceed RAM (0.192725ms)
+✔ scoreCandidates prefers engine then lm_studio (37.514559ms)
+✔ exactAttention shapes (1.217658ms)
+✔ pipelineAttention returns finite residual (5.434859ms)
+✔ relativeResidual is 0 for identical (6.238031ms)
+✔ calibrate accepts on planted low-rank under verified (7.130452ms)
+✔ calibrateSketchDim finds accepting k under loose budget (2.263169ms)
+✔ verified mode uses tighter default than turbo (7.453174ms)
+✔ geometric attention returns finite residual (6.233352ms)
+✔ sketch matmul produces finite output (6.767374ms)
+✔ verifyResidual accepts identical tensors (0.353971ms)
+✔ pipelineMatmul can accept with loose residual budget (0.496872ms)
+✔ pipelineMatmul relBudget path (0.229775ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 751.550907
+UNIT:0
+UNIT:2

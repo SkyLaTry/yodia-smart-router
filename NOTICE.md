@@ -1,13 +1,15 @@
 # NOTICE
 
-Yodia Smart Router (YSR) + optional engine bits
-Copyright (c) 2026 YODIA / SkyLaTry
+## Yodia Smart Router + Yodia Engine
 
-Licensed under the Apache License, Version 2.0. See the LICENSE file.
+Proprietary free-to-install software. See LICENSE. Not OSI open source.
 
-This repository is the **router/engine** product — not the Yodia desktop.
-The Yodia desktop is AGPL-3.0-or-later (separate repository).
-See Yodia `docs/LICENSE-ARCHITECTURE.md`.
+## Third-party
 
-Third-party components (including llama.cpp / ggml when vendored under
-engine/third_party/) retain their own licenses; list them here when present.
+When `engine/third_party/llama.cpp` is present, it is covered by the MIT license
+of ggml-org/llama.cpp and its transitive dependencies. Those components are
+used as the ExactPath baseline. They are not relicensed as Yodia proprietary.
+
+LM Studio, Ollama, TurboQuant, and other discovered local engines remain the
+user's separately installed software; this project only talks to their
+OpenAI-compatible HTTP APIs.

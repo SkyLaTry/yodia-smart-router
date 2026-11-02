@@ -1,0 +1,23 @@
+OK missing=0 rc=0 /home/sky/.cache/lemonade/bin/llamacpp/vulkan/llama-server
+OK missing=0 rc=0 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-avx2-2.14.4/llama-server
+OK missing=0 rc=0 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-avx2-2.16.0/llama-server
+OK missing=0 rc=0 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-avx2-2.25.2/llama-server
+BAD missing=2 rc=127 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.14.4/llama-server
+   ['\tlibcudart.so.11.0 => not found', '\tlibcublas.so.11 => not found']
+BAD missing=2 rc=127 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.16.0/llama-server
+   ['\tlibcudart.so.11.0 => not found', '\tlibcublas.so.11 => not found']
+BAD missing=2 rc=127 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.25.2/llama-server
+   ['\tlibcudart.so.11.0 => not found', '\tlibcublas.so.11 => not found']
+BAD missing=2 rc=127 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.23.1/llama-server
+   ['\tlibcudart.so.12 => not found', '\tlibcublas.so.12 => not found']
+BAD missing=2 rc=127 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.24.0/llama-server
+   ['\tlibcudart.so.12 => not found', '\tlibcublas.so.12 => not found']
+BAD missing=2 rc=127 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.25.2/llama-server
+   ['\tlibcudart.so.12 => not found', '\tlibcublas.so.12 => not found']
+BAD missing=2 rc=127 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.27.1/llama-server
+   ['\tlibcudart.so.12 => not found', '\tlibcublas.so.12 => not found']
+BAD missing=2 rc=127 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.28.2/llama-server
+   ['\tlibcudart.so.12 => not found', '\tlibcublas.so.12 => not found']
+OK missing=0 rc=0 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-vulkan-avx2-2.14.4/llama-server
+OK missing=0 rc=0 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-vulkan-avx2-2.16.0/llama-server
+OK missing=0 rc=0 /home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-vulkan-avx2-2.25.2/llama-server

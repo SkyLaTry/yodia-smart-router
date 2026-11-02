@@ -1,0 +1,21 @@
+ye libs [PosixPath('/home/sky/.yodia-smart-router/bin/ye-llama-lib/libggml-base.so.0.21.0'), PosixPath('/home/sky/.yodia-smart-router/bin/ye-llama-lib/libggml-cpu.so.0.21.0'), PosixPath('/home/sky/.yodia-smart-router/bin/ye-llama-lib/libggml.so.0.21.0'), PosixPath('/home/sky/.yodia-smart-router/bin/ye-llama-lib/libggml-base.so'), PosixPath('/home/sky/.yodia-smart-router/bin/ye-llama-lib/libggml-base.so.0'), PosixPath('/home/sky/.yodia-smart-router/bin/ye-llama-lib/libggml-cpu.so'), PosixPath('/home/sky/.yodia-smart-router/bin/ye-llama-lib/libggml-cpu.so.0'), PosixPath('/home/sky/.yodia-smart-router/bin/ye-llama-lib/libggml.so'), PosixPath('/home/sky/.yodia-smart-router/bin/ye-llama-lib/libggml.so.0')]
+lms llama.cpp-linux-x86_64-avx2-2.14.4 size 1887608
+lms llama.cpp-linux-x86_64-avx2-2.16.0 size 2387920
+lms llama.cpp-linux-x86_64-avx2-2.25.2 size 17912
+lms llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.14.4 size 1797600
+lms llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.16.0 size 2301440
+lms llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.25.2 size 18056
+lms llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.23.1 size 17912
+lms llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.24.0 size 17912
+lms llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.25.2 size 17912
+lms llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.27.1 size 17912
+lms llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.28.2 size 17912
+lms llama.cpp-linux-x86_64-vulkan-avx2-2.14.4 size 1887712
+lms llama.cpp-linux-x86_64-vulkan-avx2-2.16.0 size 2387920
+lms llama.cpp-linux-x86_64-vulkan-avx2-2.25.2 size 17912
+lemonade True /home/sky/.cache/lemonade/bin/llamacpp/vulkan/llama-server
+flash True
+vulkan False
+gpu-layers True
+draft True
+jinja True

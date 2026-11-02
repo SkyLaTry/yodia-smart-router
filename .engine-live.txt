@@ -1,0 +1,41 @@
+0.02.785.673 W load_hparams: if you encounter problems with accuracy, try adding --image-min-tokens 1024
+0.02.785.674 W load_hparams: more info: https://github.com/ggml-org/llama.cpp/issues/16842
+
+0.03.135.374 I srv    load_model: loaded multimodal model, '/home/sky/.lmstudio/models/lmstudio-community/Bonsai-27B-GGUF/mmproj-Bonsai-27B-BF16.gguf'
+0.03.196.598 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 8192, kv_unified = 'true'
+0.03.250.576 I srv          init: chat template supports preserving reasoning, consider enabling it via --reasoning-preserve
+0.03.250.616 I srv  llama_server: model loaded
+0.03.250.620 I srv  llama_server: listening on http://127.0.0.1:18766
+0.03.678.507 I slot get_availabl: id  3 | task -1 | selected slot by LRU, t_last = -1
+0.03.678.620 I slot launch_slot_: id  3 | task 0 | processing task, is_child = 0
+0.03.926.566 I slot print_timing: id  3 | task 0 | prompt eval time =     222.99 ms /    14 tokens (   15.93 ms per token,    62.78 tokens per second)
+0.03.926.572 I slot print_timing: id  3 | task 0 |        eval time =      24.88 ms /     2 tokens (   12.44 ms per token,    80.39 tokens per second)
+0.03.926.573 I slot print_timing: id  3 | task 0 |       total time =     247.87 ms /    16 tokens
+0.03.926.578 I slot print_timing: id  3 | task 0 |    graphs reused =          1
+0.03.926.613 I slot      release: id  3 | task 0 | stop processing: n_tokens = 15, truncated = 0
+15.11.624.839 I srv    operator(): operator(): cleaning up before exit...
+
+--- engine start 2026-08-21T17:14:42.279Z model=Bonsai-27B-Q1_0 backend=cuda gpu=NVIDIA GeForce RTX 3090 fitless=false speculative=true draft=/home/sky/.yodia-smart-router/models/tinyllama-1.1b-chat-q2k.gguf ctx=8192 ngl=99 ---
+0.00.098.785 I srv    load_model: loading model '/home/sky/.lmstudio/models/lmstudio-community/Bonsai-27B-GGUF/Bonsai-27B-Q1_0.gguf'
+0.02.721.873 W llama_context: n_ctx_seq (8192) > n_ctx_train (2048) -- possible training context overflow
+0.02.739.102 W load_hparams: Qwen-VL models require at minimum 1024 image tokens to function correctly on grounding tasks
+0.02.739.105 W load_hparams: if you encounter problems with accuracy, try adding --image-min-tokens 1024
+0.02.739.105 W load_hparams: more info: https://github.com/ggml-org/llama.cpp/issues/16842
+
+0.03.065.269 I srv    load_model: loaded multimodal model, '/home/sky/.lmstudio/models/lmstudio-community/Bonsai-27B-GGUF/mmproj-Bonsai-27B-BF16.gguf'
+0.03.124.518 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 8192, kv_unified = 'true'
+0.03.176.715 I srv          init: chat template supports preserving reasoning, consider enabling it via --reasoning-preserve
+0.03.176.748 I srv  llama_server: model loaded
+0.03.176.752 I srv  llama_server: listening on http://127.0.0.1:18766
+0.03.240.918 I slot get_availabl: id  3 | task -1 | selected slot by LRU, t_last = -1
+0.03.240.981 I slot launch_slot_: id  3 | task 0 | processing task, is_child = 0
+0.03.524.109 I slot print_timing: id  3 | task 0 | prompt eval time =     220.73 ms /    19 tokens (   11.62 ms per token,    86.08 tokens per second)
+0.03.524.114 I slot print_timing: id  3 | task 0 |        eval time =      62.35 ms /     4 tokens (   15.59 ms per token,    64.15 tokens per second)
+0.03.524.116 I slot print_timing: id  3 | task 0 |       total time =     283.08 ms /    23 tokens
+0.03.524.120 I slot print_timing: id  3 | task 0 |    graphs reused =          3
+0.03.524.157 I slot      release: id  3 | task 0 | stop processing: n_tokens = 22, truncated = 0
+15.13.268.011 I srv    operator(): operator(): cleaning up before exit...
+
+--- engine start 2026-08-21T18:07:45.229Z model=Bonsai-27B-Q1_0 backend=cuda gpu=NVIDIA GeForce RTX 3090 fitless=false speculative=true draft=/home/sky/.yodia-smart-router/models/tinyllama-1.1b-chat-q2k.gguf ctx=4096 ngl=99 ye=false ---
+/home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.23.1/llama-server: error while loading shared libraries: libcudart.so.12: cannot open shared object file: No such file or directory
+engine.json None

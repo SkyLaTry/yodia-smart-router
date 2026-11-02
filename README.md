@@ -1,7 +1,7 @@
 # Yodia Smart Router + Yodia Engine
 
-**Proprietary free-to-install** (not open source). Install into Hermes, OpenClaw,
-OpenCode, Claude Code, Pi, Prime Agent, or **EVO-AGENT** for free.
+**Apache-2.0** — engine half of the Yodia license split (desktop is AGPL). Install into Hermes, OpenClaw,
+OpenCode, Claude Code, Pi, Prime Agent, or **EVO-AGENT**.
 
 Local-first OpenAI-compatible proxy that:
 

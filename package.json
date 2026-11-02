@@ -2,8 +2,7 @@
   "name": "yodia-smart-router",
   "version": "0.1.0",
   "private": true,
-  "license": "Apache-2.0",
-  "description": "Yodia Smart Router + Yodia Engine — local-first OpenAI-compat proxy for agent harnesses",
+  "description": "Yodia Smart Router + Yodia Engine \u2014 local-first OpenAI-compat proxy for agent harnesses",
   "type": "module",
   "bin": {
     "yodia-smart-router": "./dist/router/src/cli.js",
@@ -27,5 +26,6 @@
     "@types/node": "^22.13.10",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"
-  }
+  },
+  "license": "SEE LICENSE IN LICENSE"
 }
