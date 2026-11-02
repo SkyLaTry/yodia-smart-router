@@ -1,3 +1,5 @@
+SPDX-License-Identifier: LicenseRef-Yodia-Proprietary-Free-Use
+
 Yodia Smart Router + Yodia Engine
 Proprietary Software License (Free Use)
 
@@ -26,3 +28,7 @@ SOFTWARE.
 
 Third-party components (including llama.cpp / ggml when vendored under
 engine/third_party/) retain their own licenses; see NOTICE.md.
+
+Note for GitHub/licensee: this is intentionally a custom proprietary license.
+GitHub correctly reports it as "Other" / SPDX NOASSERTION — that is expected,
+not a missing license file.

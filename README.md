@@ -52,4 +52,9 @@ Full JSON: `~/.yodia-smart-router/benches/engine-self-test.json`.
 
 ## License
 
-See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
+**Proprietary free-to-install** — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
+
+Not OSI open source. GitHub’s license detector will show **Other**
+(`spdx_id: NOASSERTION`) because this is a custom license, not MIT/Apache/etc.
+That is expected. SPDX id in-tree:
+`LicenseRef-Yodia-Proprietary-Free-Use`.
