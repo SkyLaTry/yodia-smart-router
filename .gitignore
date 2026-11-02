@@ -12,3 +12,17 @@ credentials.json
 .cache/
 .ye-smoke*
 .ye-bench*
+
+# Local probe/audit scratch (never publish)
+.audit-snap.txt
+.bin-*.txt
+.bonsai-ctx.txt
+.cuda-libs.txt
+.engine-*.txt
+.etest-snap.txt
+.logtail.txt
+.ps.txt
+.ps2.txt
+.tsc-build.txt
+.unit-test.txt
+.ye-*.txt

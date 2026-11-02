@@ -1,4 +1,0 @@
-npm notice run yodia-smart-router@0.1.0 build
-npm notice run tsc -p tsconfig.json
-router/src/contextPlan.ts(27,29): error TS2322: Type '8192 | 4096 | 16384 | 32768 | 65536 | 87381 | 109227 | 131072 | 174763 | 218453 | 262144 | 524288 | 1048576' is not assignable to type '4096'.
-  Type '8192' is not assignable to type '4096'.

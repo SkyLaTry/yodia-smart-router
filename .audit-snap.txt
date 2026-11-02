@@ -1,7 +1,0 @@
-catalog True
-  tinyllama-1.1b-chat-q2k role=draft bytes=483116416 nglpath=/home/sky/.yodia-smart-router/models/tinyllama-1.1b-chat-q2k.gguf
-  Bonsai-27B-Q1_0 role=target bytes=3803452576 nglpath=/home/sky/.lmstudio/models/lmstudio-community/Bonsai-27B-GGUF/Bonsai-27B-Q1_0.gg
-  Qwen3.6-27B-Abliterated-Heretic-Uncensored-Q4_K_M role=target bytes=16547399424 nglpath=/home/sky/.lmstudio/models/Youssofal/Qwen3.6-27B-Abliterated-Heretic-Uncensored-
-lms bonsai ['/home/sky/.lmstudio/models/lmstudio-community/Bonsai-27B-GGUF/mmproj-Bonsai-27B-BF16.gguf', '/home/sky/.lmstudio/models/lmstudio-community/Bonsai-27B-GGUF/Bonsai-27B-Q1_0.gguf']
-ye True
-gpu NVIDIA GeForce RTX 3090, 24576 MiB, 22196 MiB
