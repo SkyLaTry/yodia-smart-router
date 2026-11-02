@@ -1,0 +1,14 @@
+node_modules/
+dist/
+engine/build/
+engine/build-ye-llama/
+engine/third_party/llama.cpp/
+*.o
+*.a
+.DS_Store
+.env
+credentials.json
+*.gguf
+.cache/
+.ye-smoke*
+.ye-bench*
