@@ -50,6 +50,12 @@ Full JSON: `~/.yodia-smart-router/benches/engine-self-test.json`.
 - [INSTALL.md](docs/INSTALL.md) — harness install matrix
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) — system layout
 
+## Yodia desktop install
+
+Set `VITE_YODIA_SMART_ROUTER_REPO=SkyLaTry/yodia-smart-router` in Yodia’s `.env`
+and rebuild. Leave `VITE_YODIA_SMART_ROUTER_ENGINE_RELEASE` **unset** — engine
+tarball download is not implemented; Yodia symlinks its managed `llama-server`.
+
 ## License
 
 **Proprietary free-to-install** — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
