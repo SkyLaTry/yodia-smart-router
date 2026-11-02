@@ -1,0 +1,21 @@
+{
+  "harness": "openclaw",
+  "models": {
+    "providers": {
+      "yodia-smart-router": {
+        "baseUrl": "http://127.0.0.1:18765/v1",
+        "api": "openai-completions",
+        "apiKey": "local",
+        "models": [{ "id": "ysr/auto", "name": "Yodia Smart Router (auto)" }]
+      }
+    }
+  },
+  "mcp": {
+    "servers": {
+      "yodia-smart-router": {
+        "command": "node",
+        "args": ["<ROUTER>/dist/mcp/src/server.js"]
+      }
+    }
+  }
+}

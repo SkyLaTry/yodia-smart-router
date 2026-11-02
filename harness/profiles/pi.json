@@ -1,0 +1,12 @@
+{
+  "harness": "pi",
+  "home": "~/.pi/agent",
+  "provider": {
+    "id": "yodia-smart-router",
+    "baseUrl": "http://127.0.0.1:18765/v1",
+    "api": "openai-completions",
+    "apiKey": "local",
+    "models": [{ "id": "ysr/auto", "name": "Yodia Smart Router (auto)" }]
+  },
+  "mcp": { "id": "yodia-smart-router" }
+}

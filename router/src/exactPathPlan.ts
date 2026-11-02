@@ -1,0 +1,397 @@
+/**
+ * Fresh ExactPath launch plan for one GGUF on the current host.
+ *
+ * Every field is recomputed from GGUF geometry + live hardware — never from a
+ * previous model's plan, catalog id, or a hardcoded mid-tier context.
+ */
+import type { HardwareSnapshot } from "./loadPlanner.js";
+import { planLoad, type LoadPlanExt } from "./loadPlanner.js";
+import {
+  HARNESS_CTX_FLOOR,
+  resolveEngineContextMode,
+  resolveModelMaxCtx,
+  VRAM_HEADROOM_BYTES,
+} from "./contextPlan.js";
+import {
+  kvBytesPerToken,
+  modelGeometry,
+  type ModelGeometry,
+} from "./roofline.js";
+import { buildCensus, type Census, type TensorEntry } from "./tensorCensus.js";
+import {
+  planPlacement,
+  placementLaunchArgs,
+  type Placement,
+} from "./placement.js";
+import { bandwidthProfile } from "./roofline.js";
+import {
+  moeLaunchArgs,
+  planMoePlacement,
+  type MoePlacement,
+} from "./moePlan.js";
+import {
+  adaptiveDraftNMax,
+  defaultEngineLaunch,
+  draftFamilyCompatible,
+  fitScratch,
+  resolveSpeculativeMode,
+  type EngineLaunchOpts,
+} from "./engineLaunch.js";
+import type { GgufMeta } from "./gguf.js";
+import type { EngineBinaryCaps } from "./binaryCaps.js";
+import { planMtpForTarget } from "./mtpDetect.js";
+
+export type ExactPathPlanInput = {
+  meta: GgufMeta;
+  weightBytes: number;
+  hw: HardwareSnapshot & { vramFreeBytes?: number };
+  /** Optional job floor (else harness 65k). */
+  jobFloorCtx?: number;
+  /**
+   * When true, load at jobFloorCtx / harness floor only — do not power-grow
+   * KV to VRAM max. Yodia chat warm always pins an explicit context_size.
+   */
+  lockContext?: boolean;
+  /** Hard context cap for step-down retries after a hung health window. */
+  ctxCap?: number;
+  qualityMode?: "verified" | "calibrated" | "turbo_research";
+  mmprojBytes?: number;
+  draftPath?: string | null;
+  draftBytes?: number;
+  allowSpec?: boolean;
+  forceSpec?: boolean;
+  autoNgram?: boolean;
+  binaryCaps?: EngineBinaryCaps | null;
+  /** Disable tensor placement (tests / YSR_PLACEMENT=0). */
+  placementEnabled?: boolean;
+};
+
+export type ExactPathPlan = {
+  modelMaxCtx: number;
+  contextSize: number;
+  nLayers: number;
+  nGpuLayers: number;
+  geom: ModelGeometry;
+  census: Census;
+  plan: LoadPlanExt;
+  placement: Placement | null;
+  moe: MoePlacement | null;
+  /** True when any expert tensor is off-GPU (placement or n-cpu-moe). */
+  expertsSpilled: boolean;
+  /** `--moe-cache` MiB when binary supports it and experts spill; else 0. */
+  moeCacheMiB: number;
+  autoKvQuant: string | null;
+  launch: EngineLaunchOpts;
+  gpuResident: boolean;
+  placementArgs: string[];
+  moeArgs: string[];
+  moeCacheArgs: string[];
+  speculative: ReturnType<typeof resolveSpeculativeMode>;
+  /** Stable fingerprint for same-model reload decisions. */
+  fingerprint: string;
+};
+
+/** Whether placement left any MoE expert tensors off the GPU. */
+export function placementExpertsSpilled(
+  census: Census,
+  placement: Placement | null,
+): boolean {
+  if (!placement) return false;
+  for (const t of census.tensors) {
+    if (t.role !== "expert") continue;
+    const tier = placement.assignment.get(t.name);
+    if (tier && tier !== "gpu") return true;
+  }
+  return false;
+}
+
+/**
+ * Budget leftover VRAM for hot-expert cache (llama.cpp `--moe-cache N` MiB).
+ * No-op when the binary lacks the flag or experts are fully GPU-resident.
+ */
+export function planMoeCacheMiB(opts: {
+  leftoverVramBytes: number;
+  expertsSpilled: boolean;
+  moeCacheAvailable: boolean;
+}): number {
+  if (!opts.moeCacheAvailable || !opts.expertsSpilled) return 0;
+  if (process.env.YSR_MOE_CACHE === "0") return 0;
+  const env = Number(process.env.YSR_MOE_CACHE_MIB || 0);
+  if (env > 0) return Math.floor(env);
+  const pad = 256 * 1024 * 1024;
+  const mib = Math.floor(
+    Math.max(0, opts.leftoverVramBytes - pad) / (1024 * 1024),
+  );
+  /* Tiny caches thrash; need a meaningful budget. */
+  return mib >= 64 ? mib : 0;
+}
+
+export function moeCacheLaunchArgs(moeCacheMiB: number): string[] {
+  if (moeCacheMiB <= 0) return [];
+  return ["--moe-cache", String(moeCacheMiB)];
+}
+
+/** Build a full ExactPath plan for this GGUF + host (pure; no process spawn). */
+export function planExactPath(input: ExactPathPlanInput): ExactPathPlan {
+  const geom = modelGeometry(input.meta);
+  const census = buildCensus(input.meta);
+  const nLayers = Math.max(1, geom.nLayers || input.meta.blockCount || 32);
+  const modelMaxCtx = resolveModelMaxCtx(
+    input.meta.contextLength || undefined,
+  );
+  const cpuOnly = Boolean(input.hw.cpuOnly || input.hw.vramBytes <= 0);
+  const ctxMode = resolveEngineContextMode();
+  const lockContext = input.lockContext === true;
+  // Chat warm passes lockContext — never power-grow past the pinned floor.
+  const wantBest = !lockContext && ctxMode !== "min";
+  const jobFloor =
+    input.jobFloorCtx && input.jobFloorCtx > 0
+      ? input.jobFloorCtx
+      : HARNESS_CTX_FLOOR;
+
+  const plannedCacheType = (process.env.YSR_CTK || "q8_0").trim();
+  const exactBytesPerToken = kvBytesPerToken(geom, plannedCacheType);
+  const mmprojBytes = Math.max(0, input.mmprojBytes || 0);
+  const draftPath = input.draftPath || null;
+  const draftBytes = Math.max(0, input.draftBytes || 0);
+  const allowSpec = input.allowSpec !== false;
+  const forceSpec = Boolean(input.forceSpec);
+  const draftOk =
+    Boolean(draftPath) &&
+    (forceSpec || draftFamilyCompatible(input.meta.path, draftPath!));
+
+  let plan = planLoad({
+    weightBytes: input.weightBytes,
+    modelMaxCtx,
+    jobFloorCtx: jobFloor,
+    nLayers,
+    hw: input.hw,
+    qualityMode: input.qualityMode || "verified",
+    bestContext: wantBest,
+    mmprojBytes,
+    draftBytes: allowSpec && draftOk ? draftBytes : 0,
+    bytesPerToken: exactBytesPerToken,
+    ctxCap: input.ctxCap,
+  });
+
+  let autoKvQuant: string | null = null;
+  if (
+    plan.hybrid &&
+    plan.computeMode !== "cpu" &&
+    !process.env.YSR_CTK &&
+    process.env.YSR_AUTO_KV_QUANT !== "0"
+  ) {
+    const lockedCtx = plan.contextSize;
+    const bptLight = kvBytesPerToken(geom, "q4_0");
+    const kvNeeded = Math.ceil(lockedCtx * bptLight);
+    const vramTotal = input.hw.vramBytes;
+    const vramFree =
+      input.hw.vramFreeBytes && input.hw.vramFreeBytes > 0
+        ? input.hw.vramFreeBytes
+        : vramTotal;
+    const reserve =
+      mmprojBytes + (allowSpec && draftOk ? draftBytes : 0);
+    const vramUsable = Math.max(
+      0,
+      Math.min(vramFree, vramTotal) - VRAM_HEADROOM_BYTES - reserve,
+    );
+    const weightBudget = Math.max(0, vramUsable - kvNeeded);
+    const perLayer = Math.max(
+      1,
+      Math.ceil(input.weightBytes / Math.max(1, nLayers)),
+    );
+    let nglLight =
+      weightBudget >= input.weightBytes
+        ? nLayers
+        : Math.min(nLayers, Math.floor(weightBudget / perLayer));
+    nglLight = Math.max(0, Math.min(nLayers, nglLight));
+    if (nglLight > plan.nGpuLayers) {
+      plan = {
+        ...plan,
+        nGpuLayers: nglLight,
+        layersRam: Math.max(0, nLayers - nglLight),
+        gpuRatio: nglLight / nLayers,
+        hybrid: nglLight > 0 && nglLight < nLayers,
+        packSource:
+          nglLight > 0 && nglLight < nLayers
+            ? "vram_pack"
+            : nglLight === nLayers
+              ? "gpu_full"
+              : "ram_budget",
+      };
+      autoKvQuant = "q4_0";
+    }
+  }
+
+  let ngl = cpuOnly || plan.computeMode === "cpu" ? 0 : plan.nGpuLayers;
+  ngl = Math.max(0, Math.min(nLayers, ngl));
+
+  const effectiveCacheType = autoKvQuant || process.env.YSR_CTK || "q8_0";
+  const effectiveBytesPerToken = kvBytesPerToken(geom, effectiveCacheType);
+  const kvBytes = plan.contextSize * effectiveBytesPerToken;
+  const vramReserve = mmprojBytes + (allowSpec && draftOk ? draftBytes : 0);
+  const weightBudget = Math.max(
+    0,
+    Math.min(input.hw.vramFreeBytes || input.hw.vramBytes, input.hw.vramBytes) -
+      VRAM_HEADROOM_BYTES -
+      vramReserve -
+      kvBytes,
+  );
+
+  const placementEnabled =
+    input.placementEnabled !== false && process.env.YSR_PLACEMENT !== "0";
+  let placement: Placement | null = null;
+  const placementArgs: string[] = [];
+  if (placementEnabled && !cpuOnly) {
+    placement = planPlacement({
+      census,
+      capacity: { gpuBytes: weightBudget, ramBytes: input.hw.ramBytes },
+      bw: bandwidthProfile(),
+      cpuOnly: plan.computeMode === "cpu",
+    });
+    const emitted = placementLaunchArgs(placement);
+    if (emitted.length) {
+      placementArgs.push(...emitted);
+      if (
+        process.env.YSR_NO_MMAP !== "0" &&
+        placement.bytesByTier.ram > 0 &&
+        !placement.fitless
+      ) {
+        placementArgs.push("--no-mmap");
+      }
+    }
+    if (plan.computeMode !== "cpu") ngl = nLayers;
+  }
+
+  /*
+   * Always plan MoE for MoE GGUFs (metrics + native --n-cpu-moe when placement
+   * is off). Placement supersedes --n-cpu-moe when a census is available.
+   */
+  let moe: MoePlacement | null = null;
+  const moeArgs: string[] = [];
+  if (geom.moe && !cpuOnly && plan.computeMode !== "cpu") {
+    moe = planMoePlacement({ geom, weightBudgetBytes: weightBudget });
+    if (!placement) {
+      moeArgs.push(...moeLaunchArgs(moe));
+      if (!moe.denseOverflow) ngl = nLayers;
+    }
+  }
+
+  const expertsSpilled =
+    (moe != null && moe.nCpuMoe > 0) ||
+    placementExpertsSpilled(census, placement);
+
+  const gpuWeightBytes = placement
+    ? placement.bytesByTier.gpu
+    : ngl > 0 && nLayers > 0
+      ? Math.round((ngl / nLayers) * input.weightBytes)
+      : 0;
+  const scratchLeftover = Math.max(0, weightBudget - gpuWeightBytes);
+  const launch = defaultEngineLaunch(input.hw.vramBytes, {
+    computeMode: plan.computeMode,
+  });
+  if (!cpuOnly && plan.computeMode !== "cpu") {
+    const scratch = fitScratch(scratchLeftover, launch);
+    launch.batchSize = scratch.batchSize;
+    launch.ubatchSize = scratch.ubatchSize;
+  }
+  if (autoKvQuant) {
+    launch.cacheTypeK = autoKvQuant;
+    launch.cacheTypeV = autoKvQuant;
+  } else if (
+    (plan.computeMode === "cpu" || cpuOnly) &&
+    !process.env.YSR_CTK &&
+    process.env.YSR_AUTO_KV_QUANT !== "0"
+  ) {
+    launch.cacheTypeK = "q4_0";
+    launch.cacheTypeV = "q4_0";
+  }
+
+  const moeCacheMiB = planMoeCacheMiB({
+    leftoverVramBytes: Math.max(0, scratchLeftover - scratchBytesSafe(launch)),
+    expertsSpilled,
+    moeCacheAvailable: Boolean(input.binaryCaps?.moeCache),
+  });
+  const moeCacheArgs = moeCacheLaunchArgs(moeCacheMiB);
+
+  const mtpPlan = planMtpForTarget(input.meta.path);
+  const speculative = resolveSpeculativeMode({
+    targetPath: input.meta.path,
+    draftPath,
+    allowSpec:
+      allowSpec &&
+      (forceSpec ||
+        plan.speculative ||
+        mtpPlan.enable ||
+        (Boolean(draftPath) && input.weightBytes > 1.5 * 1024 ** 3) ||
+        Boolean(input.autoNgram)),
+    forceSpec,
+    launch,
+    autoNgram: Boolean(input.autoNgram),
+    vramBytes: input.hw.vramBytes,
+    draftBytes,
+    moeCpuLayers: moe?.nCpuMoe ?? 0,
+    nLayers,
+  });
+  speculative.draftNMax = adaptiveDraftNMax(speculative.draftNMax, {
+    moeCpuLayers: moe?.nCpuMoe ?? 0,
+    nLayers,
+    specType: speculative.specType,
+  });
+
+  const gpuResident =
+    !cpuOnly &&
+    plan.computeMode !== "cpu" &&
+    (placement
+      ? placement.bytesByTier.ram === 0 && !placement.fitless
+      : ngl >= nLayers);
+
+  const fingerprint = [
+    `c${plan.contextSize}`,
+    `ngl${ngl}`,
+    `ctk${launch.cacheTypeK}`,
+    `moe${moe?.nCpuMoe ?? 0}`,
+    `mc${moeCacheMiB}`,
+    `ot${placementArgs.length}`,
+    `sp${speculative.specType || "none"}`,
+  ].join("|");
+
+  return {
+    modelMaxCtx,
+    contextSize: plan.contextSize,
+    nLayers,
+    nGpuLayers: ngl,
+    geom,
+    census,
+    plan,
+    placement,
+    moe,
+    expertsSpilled,
+    moeCacheMiB,
+    autoKvQuant,
+    launch,
+    gpuResident,
+    placementArgs,
+    moeArgs,
+    moeCacheArgs,
+    speculative,
+    fingerprint,
+  };
+}
+
+function scratchBytesSafe(launch: EngineLaunchOpts): number {
+  return (
+    768 * 1024 * 1024 + 6 * 1024 * 1024 * Math.max(1, launch.ubatchSize)
+  );
+}
+
+/** Evicted expert tensor names (debug / tests). */
+export function listSpilledExperts(
+  census: Census,
+  placement: Placement,
+): TensorEntry[] {
+  return census.tensors.filter(
+    (t) =>
+      t.role === "expert" && placement.assignment.get(t.name) !== "gpu",
+  );
+}

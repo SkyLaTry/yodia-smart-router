@@ -1,0 +1,30 @@
+{
+  "name": "yodia-smart-router",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Yodia Smart Router + Yodia Engine — local-first OpenAI-compat proxy for agent harnesses",
+  "type": "module",
+  "bin": {
+    "yodia-smart-router": "./dist/router/src/cli.js",
+    "yodia-smart-router-mcp": "./dist/mcp/src/server.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "serve": "node dist/router/src/cli.js serve",
+    "mcp": "node dist/mcp/src/server.js",
+    "test": "node --test dist/router/src/*.test.js dist/router/src/math/*.test.js dist/mcp/src/*.test.js",
+    "test:engine": "npm run build && node dist/router/src/cli.js engine test",
+    "engine:build": "cmake -S engine -B engine/build && cmake --build engine/build",
+    "bench": "node dist/router/src/cli.js bench",
+    "dev:serve": "tsx router/src/cli.ts serve",
+    "dev:mcp": "tsx mcp/src/server.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}

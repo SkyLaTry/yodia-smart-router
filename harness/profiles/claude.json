@@ -1,0 +1,10 @@
+{
+  "harness": "claude",
+  "note": "Claude Code has no OpenAI-compat model inject in typical setups — MCP tools only.",
+  "mcpServers": {
+    "yodia-smart-router": {
+      "command": "node",
+      "args": ["<ROUTER>/dist/mcp/src/server.js"]
+    }
+  }
+}

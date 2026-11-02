@@ -1,0 +1,13 @@
+{
+  "harness": "hermes",
+  "home": "~/.hermes",
+  "config_yaml": {
+    "model": {
+      "provider": "custom",
+      "base_url": "http://127.0.0.1:18765/v1",
+      "default": "ysr/auto",
+      "api_key": "local"
+    }
+  },
+  "mcp_cli": "hermes mcp add yodia-smart-router --command node --args <ROUTER>/dist/mcp/src/server.js"
+}

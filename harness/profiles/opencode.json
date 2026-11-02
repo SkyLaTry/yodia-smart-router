@@ -1,0 +1,21 @@
+{
+  "harness": "opencode",
+  "provider": {
+    "yodia-smart-router": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://127.0.0.1:18765/v1",
+        "apiKey": "local"
+      },
+      "models": {
+        "ysr/auto": { "name": "Yodia Smart Router (auto)" }
+      }
+    }
+  },
+  "mcp": {
+    "yodia-smart-router": {
+      "type": "local",
+      "command": ["node", "<ROUTER>/dist/mcp/src/server.js"]
+    }
+  }
+}

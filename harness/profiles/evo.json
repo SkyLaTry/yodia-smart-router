@@ -1,0 +1,30 @@
+{
+  "harness": "evo",
+  "home": "~/.evo/agent",
+  "provider": {
+    "id": "yodia-smart-router",
+    "baseUrl": "http://127.0.0.1:18765/v1",
+    "api": "openai-completions",
+    "apiKey": "local",
+    "models_note": "Synced from Engine catalog via: yodia-smart-router harness sync evo"
+  },
+  "mcp": {
+    "id": "yodia-smart-router",
+    "tools": [
+      "router_status",
+      "list_local_models",
+      "models_pull",
+      "engine_start",
+      "engine_load",
+      "engine_stop",
+      "sync_harness_models",
+      "confirm_online_route",
+      "research_matmul"
+    ]
+  },
+  "lifecycle": {
+    "load": "on chat or POST /v1/ysr/engine/load",
+    "unload": "idle TTL YSR_IDLE_UNLOAD_SEC or POST /v1/ysr/engine/unload",
+    "exclusive": "one ExactPath resident at a time"
+  }
+}
