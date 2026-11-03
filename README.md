@@ -58,9 +58,8 @@ tarball download is not implemented; Yodia symlinks its managed `llama-server`.
 
 ## License
 
-**Proprietary free-to-install** — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
+**Apache-2.0** — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
 
-Not OSI open source. GitHub’s license detector will show **Other**
-(`spdx_id: NOASSERTION`) because this is a custom license, not MIT/Apache/etc.
-That is expected. SPDX id in-tree:
-`LicenseRef-Yodia-Proprietary-Free-Use`.
+Engine half of the Yodia license split (desktop is **AGPL-3.0-or-later**).
+llama.cpp / ExactPath baselines remain MIT when vendored under
+`engine/third_party/` — see NOTICE.

@@ -1,6 +1,6 @@
 # Yodia Engine
 
-Proprietary inference control plane + math library.
+Apache-2.0 inference control plane + math library (ExactPath + EstimatePath).
 
 ## What works today
 

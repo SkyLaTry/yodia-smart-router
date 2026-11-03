@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Standalone proprietary **Smart Router** + **Yodia Engine**: OpenAI-compatible
+Standalone **Apache-2.0** **Smart Router** + **Yodia Engine**: OpenAI-compatible
 local-first LLM proxy for any agent harness, with estimate-then-verify inference
 aimed at fitless (oversize) models and verified quality.
 
