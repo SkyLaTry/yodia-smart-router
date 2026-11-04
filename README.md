@@ -56,6 +56,21 @@ Set `VITE_YODIA_SMART_ROUTER_REPO=SkyLaTry/yodia-smart-router` in Yodia’s `.en
 and rebuild. Leave `VITE_YODIA_SMART_ROUTER_ENGINE_RELEASE` **unset** — engine
 tarball download is not implemented; Yodia symlinks its managed `llama-server`.
 
+Yodia Providers / onboarding show **Update** when a managed tree is behind
+staging or `origin` (IPC `yodia_smart_router_check_update` / `_update`).
+
+## Standalone update
+
+From a git clone of this repo (after `npm run build`):
+
+```bash
+node dist/router/src/cli.js update --check   # exit 2 if origin is ahead
+node dist/router/src/cli.js update           # git pull --ff-only + npm ci/build
+```
+
+Only **origin-ahead** counts as an update (local commits ahead of origin do not).
+Ollama / LM Studio update themselves — Yodia never drives those.
+
 ## License
 
 **Apache-2.0** — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
