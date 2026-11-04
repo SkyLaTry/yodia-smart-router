@@ -96,12 +96,24 @@ function runUpdateCheck(root: string): {
   }
   spawnSync("git", ["-C", root, "fetch", "--quiet", "origin"], { encoding: "utf8" });
   const head = gitShort(root, "HEAD") || pkg;
-  const remote =
-    gitShort(root, "origin/HEAD") ||
-    gitShort(root, "origin/main") ||
-    gitShort(root, "origin/master") ||
-    head;
-  const behind = head !== remote;
+  const remoteRef = (["origin/main", "origin/master", "origin/HEAD"] as const).find((r) => {
+    const v = spawnSync("git", ["-C", root, "rev-parse", "--verify", r], {
+      encoding: "utf8",
+    });
+    return v.status === 0;
+  });
+  const remote = (remoteRef && gitShort(root, remoteRef)) || head;
+  // Only "behind" when origin has commits not in HEAD (local ahead ≠ update).
+  let behind = false;
+  if (remoteRef) {
+    const count = spawnSync(
+      "git",
+      ["-C", root, "rev-list", "--count", `HEAD..${remoteRef}`],
+      { encoding: "utf8" },
+    );
+    behind =
+      count.status === 0 && Number.parseInt(String(count.stdout || "0").trim(), 10) > 0;
+  }
   return {
     updateAvailable: behind,
     installed: head,
