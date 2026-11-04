@@ -50,6 +50,102 @@ import {
 import { readGgufMeta, pickMatmulTensors } from "./gguf.js";
 import { probePeerHealth } from "./discover.js";
 import { probeHardware } from "./hardware.js";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+
+/** Package root = publish-staging/yodia-smart-router (or installed clone). */
+function packageRootFromCli(): string {
+  // dist/router/src/cli.js → ../../../
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+}
+
+function readPkgVersion(root: string): string | null {
+  try {
+    const doc = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
+      version?: string;
+    };
+    return typeof doc.version === "string" ? doc.version : null;
+  } catch {
+    return null;
+  }
+}
+
+function gitShort(root: string, rev: string): string | null {
+  const r = spawnSync("git", ["-C", root, "rev-parse", "--short", rev], {
+    encoding: "utf8",
+  });
+  if (r.status !== 0) return null;
+  const s = String(r.stdout || "").trim();
+  return s || null;
+}
+
+function runUpdateCheck(root: string): {
+  updateAvailable: boolean;
+  installed: string;
+  latest: string;
+  message: string;
+} {
+  const pkg = readPkgVersion(root) || "local";
+  if (!existsSync(path.join(root, ".git"))) {
+    return {
+      updateAvailable: false,
+      installed: pkg,
+      latest: pkg,
+      message: "Not a git checkout — pull upstream manually or reinstall via Yodia",
+    };
+  }
+  spawnSync("git", ["-C", root, "fetch", "--quiet", "origin"], { encoding: "utf8" });
+  const head = gitShort(root, "HEAD") || pkg;
+  const remote =
+    gitShort(root, "origin/HEAD") ||
+    gitShort(root, "origin/main") ||
+    gitShort(root, "origin/master") ||
+    head;
+  const behind = head !== remote;
+  return {
+    updateAvailable: behind,
+    installed: head,
+    latest: remote,
+    message: behind
+      ? `Update available (${head} → ${remote})`
+      : `Up to date (${head})`,
+  };
+}
+
+function runStandaloneUpdate(root: string): void {
+  if (!existsSync(path.join(root, ".git"))) {
+    console.error(
+      "Standalone update needs a git clone of yodia-smart-router (no .git here).",
+    );
+    process.exit(1);
+  }
+  const fetch = spawnSync("git", ["-C", root, "fetch", "--quiet", "origin"], {
+    encoding: "utf8",
+    stdio: "inherit",
+  });
+  if (fetch.status !== 0) process.exit(fetch.status ?? 1);
+  const pull = spawnSync("git", ["-C", root, "pull", "--ff-only"], {
+    encoding: "utf8",
+    stdio: "inherit",
+  });
+  if (pull.status !== 0) process.exit(pull.status ?? 1);
+  const lock = existsSync(path.join(root, "package-lock.json"));
+  const npmInstall = spawnSync(
+    "npm",
+    lock ? ["ci"] : ["install"],
+    { cwd: root, encoding: "utf8", stdio: "inherit", shell: process.platform === "win32" },
+  );
+  if (npmInstall.status !== 0) process.exit(npmInstall.status ?? 1);
+  const build = spawnSync("npm", ["run", "build"], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: "inherit",
+    shell: process.platform === "win32",
+  });
+  if (build.status !== 0) process.exit(build.status ?? 1);
+  const head = gitShort(root, "HEAD") || readPkgVersion(root) || "ok";
+  console.log(`yodia-smart-router updated (${head})`);
+}
 
 function usage(): void {
   console.log(`yodia-smart-router — local-first router + Yodia Engine
@@ -73,6 +169,7 @@ Usage:
   yodia-smart-router engine moe-fit <model.gguf> [vram-GiB] [ram-GiB]
   yodia-smart-router engine caps
   yodia-smart-router harness sync <evo|pi|prime|hermes|openclaw|opencode|claude>
+  yodia-smart-router update [--check]   # git fetch/pull + npm ci/build (standalone)
   yodia-smart-router doctor
 
 Env:
@@ -96,6 +193,31 @@ async function main(): Promise<void> {
   const cmd = args[0] || "serve";
   if (cmd === "-h" || cmd === "--help" || cmd === "help") {
     usage();
+    return;
+  }
+
+  if (cmd === "update") {
+    const root = packageRootFromCli();
+    const checkOnly = args.includes("--check");
+    if (checkOnly) {
+      const status = runUpdateCheck(root);
+      console.log(
+        JSON.stringify(
+          {
+            ok: true,
+            update_available: status.updateAvailable,
+            installed_version: status.installed,
+            latest_version: status.latest,
+            message: status.message,
+            package_root: root,
+          },
+          null,
+          2,
+        ),
+      );
+      process.exit(status.updateAvailable ? 2 : 0);
+    }
+    runStandaloneUpdate(root);
     return;
   }
 
