@@ -5,11 +5,15 @@
 ### Added
 - **Flint / glm47-style ExactPath path:** `ggufLooksGlm47StyleTools` detection; fail-closed load without `llama_model_flint` (override `YSR_FLINT_ALLOW_WEAK=1`); launch log `chat-path: glm47-style tools…`; response salvage for leaked `<tool_call>` / `<think>` (`glm47Salvage`).
 - **OpenRouter online:** attribution headers (`HTTP-Referer` / `X-OpenRouter-Title`) + passthrough of `x-generation-id` / rate-limit headers; docs example `YSR_ONLINE_MODEL=recursive/flint-v1.0:free`.
+- In-repo [docs/DESKTOP-INTEGRATION.md](./docs/DESKTOP-INTEGRATION.md) for Yodia desktop clone / Update / optional engine Release.
 
 ### Fixed
 - Prism-private **PQ2_0 / PTQ1_0** (ggml 142/143) GGUFs (e.g. Ternary-Bonsai peer LMS packs): preflight refuse on stock ExactPath, allow via Prism `YSR_LLAMA_SERVER`, no fake context step-down.
 - LM Studio 0.4.28 parity for **Flint** + Jinja **`\xHH`**: probe `llama_model_flint` / hex-escape support (follows shell wrappers), needs-aware binary selection, sanitize + `--chat-template-file` when the binary lacks hex escapes.
 - Capability scoring uses path-based Prism detection (does not treat `YSR_ALLOW_PRISM_PACKING=1` as “every peer is Prism”).
+- Publish hygiene: remove accidental `docs/_t.md` test dump; portable script roots (`$HOME` / repo-relative); no owner machine absolute paths.
 
 ### Changed
 - ExactPath load resolves llama-server **per GGUF needs** before launch; peer LMS backends can be scanned when managed binary cannot meet hard needs (`YSR_FORCE_LLAMA_SERVER=1` keeps the env pin).
+- README / INSTALL point at in-repo docs only (no broken monorepo `../../docs/…` links).
+- `package.json` `license` field set to `Apache-2.0` (still `"private": true` — GitHub source, not npm publish).

@@ -9,9 +9,28 @@
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
-const BACKEND =
-  "/home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.28.2";
+function resolveLlamaDir(): string {
+  const env = (process.env.YSR_LLAMA_DIR || "").trim();
+  if (env && fs.existsSync(path.join(env, "llama-server"))) return env;
+  const root = path.join(os.homedir(), ".lmstudio/extensions/backends");
+  if (!fs.existsSync(root)) {
+    throw new Error("Set YSR_LLAMA_DIR to a llama.cpp backend directory");
+  }
+  const dirs = fs
+    .readdirSync(root)
+    .filter((d) => d.startsWith("llama.cpp-linux-") && d.includes("nvidia-cuda"))
+    .map((d) => path.join(root, d))
+    .filter((d) => fs.existsSync(path.join(d, "llama-server")))
+    .sort();
+  const pick = dirs.at(-1);
+  if (!pick) throw new Error("Set YSR_LLAMA_DIR to a llama.cpp backend directory");
+  return pick;
+}
+
+const BACKEND = resolveLlamaDir();
 const PORT = 18997;
 
 async function main() {

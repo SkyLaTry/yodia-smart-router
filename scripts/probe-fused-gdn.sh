@@ -6,7 +6,10 @@
 # only visible in the loader log — not in any status endpoint.
 set -uo pipefail
 
-B="${YSR_LLAMA_DIR:-/home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.28.2}"
+if [[ -z "${YSR_LLAMA_DIR:-}" ]]; then
+  YSR_LLAMA_DIR="$(ls -d "$HOME"/.lmstudio/extensions/backends/llama.cpp-linux-*-nvidia-cuda* 2>/dev/null | sort -V | tail -1 || true)"
+fi
+B="${YSR_LLAMA_DIR:?Set YSR_LLAMA_DIR to a llama.cpp backend directory containing llama-server}"
 MODEL="${1:?usage: probe-fused-gdn.sh <model.gguf>}"
 OUT="${2:-/tmp/fused-gdn.log}"
 PORT="${PORT:-18996}"

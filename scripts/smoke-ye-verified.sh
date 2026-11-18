@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-ROOT=/home/sky/Desktop/YodiaV2/publish-staging/yodia-smart-router
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT=$HOME/.yodia-smart-router/bin
 BUILD=$ROOT/engine/build-ye-llama
 LIB=$OUT/ye-llama-lib

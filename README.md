@@ -40,22 +40,25 @@ Point your harness provider `base_url` at `http://127.0.0.1:18765/v1`.
 ### Prism PQ2 / Flint notes
 
 - **PQ2_0 / PTQ1_0** (Prism-private ggml 142/143 — e.g. Ternary-Bonsai peer LMS packs)
-  need a PrismML `llama-server`. Set `YSR_LLAMA_SERVER` to that binary (this host:
-  `~/.yodia-smart-router/bin/prism-llama-server`). Stock ExactPath / LMS backends refuse
-  the type; YSR fails fast instead of stepping context.
+  need a PrismML `llama-server`. Set `YSR_LLAMA_SERVER` to that binary (common local
+  path: `~/.yodia-smart-router/bin/prism-llama-server`). Stock ExactPath / LMS backends
+  refuse the type; YSR fails fast instead of stepping context.
 - **Flint** + Jinja `\xHH` chat templates (LMS 0.4.28 / llama.cpp `#30928`/`#30929`):
   YSR probes binary caps, **fails closed** without `llama_model_flint` (override
   `YSR_FLINT_ALLOW_WEAK=1`), detects glm47-style XML tools, launches ExactPath
   with `--jinja` (+ `--reasoning-format deepseek` when thinking markers exist),
-  and salvages leaked `<tool_call>` / think into OpenAI fields. OpenRouter:
+  and salvages leaked `<tool_call>` / think into OpenAI fields. Online OpenRouter:
   `YSR_ONLINE_*` with `recursive/flint-v1.0:free` — see [CHANGELOG.md](./CHANGELOG.md)
-  and [docs/YODIA-SMART-ROUTER.md](../../docs/YODIA-SMART-ROUTER.md).
+  and [docs/DESKTOP-INTEGRATION.md](./docs/DESKTOP-INTEGRATION.md).
 
-## Engine self-test (Bonsai + metrics)
+  vLLM’s `--tool-call-parser glm47` / `--reasoning-parser glm47` map to that
+  ExactPath stack (llama-server has no `glm47` CLI value).
+
+## Engine self-test
 
 ```bash
 npm run test:engine
-# or: node dist/router/src/cli.js engine test Bonsai-27B-Q1_0
+# or: node dist/router/src/cli.js engine test <catalog-id>
 ```
 
 Starts ExactPath, prefetches, warms first token, chats, then prints tok/s,
@@ -64,20 +67,30 @@ Full JSON: `~/.yodia-smart-router/benches/engine-self-test.json`.
 
 ## Docs
 
+- [INSTALL.md](docs/INSTALL.md) — harness install matrix
+- [DESKTOP-INTEGRATION.md](docs/DESKTOP-INTEGRATION.md) — Yodia desktop clone / Update / engine Release
 - [ENGINE-THESIS.md](docs/ENGINE-THESIS.md) — estimate / verify / exact quality law
 - [ENGINE-RESEARCH.md](docs/ENGINE-RESEARCH.md) — competitive landscape
 - [ENGINE-ROADMAP.md](docs/ENGINE-ROADMAP.md) — milestones
-- [INSTALL.md](docs/INSTALL.md) — harness install matrix
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) — system layout
 
 ## Yodia desktop install
 
-Set `VITE_YODIA_SMART_ROUTER_REPO=SkyLaTry/yodia-smart-router` in Yodia’s `.env`
-and rebuild. Leave `VITE_YODIA_SMART_ROUTER_ENGINE_RELEASE` **unset** — engine
-tarball download is not implemented; Yodia symlinks its managed `llama-server`.
+Set in Yodia’s `.env` (agents cannot edit it):
+
+```bash
+VITE_YODIA_SMART_ROUTER_REPO=SkyLaTry/yodia-smart-router
+# Optional after engine Release assets exist:
+# VITE_YODIA_SMART_ROUTER_ENGINE_RELEASE=https://github.com/SkyLaTry/yodia-smart-router/releases/latest/download
+```
+
+Leave `ENGINE_RELEASE` **unset** to reuse Yodia’s managed `llama-server`. When set,
+Yodia prefers downloaded `ysr-engine-{os}-{arch}-{accel}.tar.gz` (+ `.sha256`) and
+falls back to managed binaries if the download fails.
 
 Yodia Providers / onboarding show **Update** when a managed tree is behind
 staging or `origin` (IPC `yodia_smart_router_check_update` / `_update`).
+Details: [docs/DESKTOP-INTEGRATION.md](docs/DESKTOP-INTEGRATION.md).
 
 ## Standalone update
 

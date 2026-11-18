@@ -53,7 +53,7 @@ import { probeHardware } from "./hardware.js";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
-/** Package root = publish-staging/yodia-smart-router (or installed clone). */
+/** Package root = this repository (staging checkout or installed clone). */
 function packageRootFromCli(): string {
   // dist/router/src/cli.js → ../../../
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");

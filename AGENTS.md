@@ -8,19 +8,23 @@ aimed at fitless (oversize) models and verified quality.
 
 ## Ownership
 
-This tree under `publish-staging/yodia-smart-router/` is its own product.
-Router/Engine source stays here — do not move AppData seeds into this tree.
+This repository is its own product (**Apache-2.0**). Router/Engine source stays
+here — do not move AppData seeds or desktop secrets into this tree.
+
+When developed beside the Yodia desktop, the checkout may live under
+`publish-staging/yodia-smart-router/` in that monorepo; GitHub consumers clone
+this repo alone.
 
 **Desktop integration:** Yodia seeds provider id `yodia_smart_router`
 (`http://127.0.0.1:18765/v1`) in onboarding, Settings → Providers, conversation
 methods, and brain. Managed install (`src-tauri` `yodia_smart_router.rs`):
 
-1. Prefer this staging checkout (copy + `npm run build` into `{app_data}/yodia-smart-router/app`)
-2. Else `git clone` `VITE_YODIA_SMART_ROUTER_REPO` (ship: `Skylatry/yodia-smart-router`; empty / `YOUR_GITHUB_USER/…` disables clone)
+1. Prefer a local staging checkout (copy + `npm run build` into `{app_data}/yodia-smart-router/app`)
+2. Else `git clone` `VITE_YODIA_SMART_ROUTER_REPO` (ship: `SkyLaTry/yodia-smart-router`; empty / `YOUR_GITHUB_USER/…` disables clone)
 3. ExactPath reuses Yodia llama-server until `VITE_YODIA_SMART_ROUTER_ENGINE_RELEASE` is set
 4. Models Hub / Install can `models pull` into `~/.yodia-smart-router/models`
 
-See [docs/YODIA-SMART-ROUTER.md](../../docs/YODIA-SMART-ROUTER.md).
+See [docs/DESKTOP-INTEGRATION.md](./docs/DESKTOP-INTEGRATION.md).
 
 ## Local Contracts
 
@@ -116,4 +120,6 @@ curl -sS http://127.0.0.1:18765/v1/ysr/status
 
 ## Child DOX Index
 
-None (single product tree).
+- [docs/DESKTOP-INTEGRATION.md](./docs/DESKTOP-INTEGRATION.md) — Yodia desktop clone / Update / engine Release
+- [docs/INSTALL.md](./docs/INSTALL.md) — harness install
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — system layout

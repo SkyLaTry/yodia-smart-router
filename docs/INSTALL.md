@@ -2,15 +2,14 @@
 
 Yodia Smart Router is a **portable provider plugin**: OpenAI-compatible HTTP
 (`:18765`) + stdio MCP. The Yodia desktop also seeds it as a first-class local
-AI provider (`yodia_smart_router`) beside LM Studio / Ollama — **Install** clones
-`VITE_YODIA_SMART_ROUTER_REPO` (or builds this staging tree), then Start runs
-`serve`. ExactPath reuses Yodia’s managed llama-server until an engine release
-URL is configured. See `docs/YODIA-SMART-ROUTER.md`.
+AI provider (`yodia_smart_router`) beside LM Studio / Ollama — see
+[DESKTOP-INTEGRATION.md](./DESKTOP-INTEGRATION.md).
 
 ## One-shot install
 
+From this repository root:
+
 ```bash
-cd publish-staging/yodia-smart-router
 ./install.sh --harness evo          # also: pi|prime|hermes|openclaw|opencode|claude
 ```
 
@@ -20,6 +19,7 @@ the harness home (EVO: `~/.evo/agent/models.json` + MCP).
 ## Run the router (required while using the provider)
 
 ```bash
+npm install && npm run build
 npm run serve
 # or: node dist/router/src/cli.js serve
 # Optional: YSR_DISABLE_THINKING=1 to force thinking off for all GGUFs
@@ -33,7 +33,7 @@ no default tinyllama preload). Idle unload defaults to **10 minutes**
 
 1. `./install.sh --harness evo`
 2. Start router (above)
-3. In EVO: `/model` → provider **yodia-smart-router** → e.g. `engine/Bonsai-27B-Q1_0`
+3. In EVO: `/model` → provider **yodia-smart-router** → e.g. `engine/<your-gguf-id>`
 4. After importing new GGUFs: `node dist/router/src/cli.js harness sync evo`
 
 ## Refresh after catalog changes
@@ -41,6 +41,15 @@ no default tinyllama preload). Idle unload defaults to **10 minutes**
 ```bash
 node dist/router/src/cli.js models import-lms
 node dist/router/src/cli.js harness sync evo
+```
+
+## Optional online (OpenRouter example)
+
+```bash
+export YSR_ONLINE_ENABLED=1
+export YSR_ONLINE_BASE_URL=https://openrouter.ai/api/v1
+export YSR_ONLINE_API_KEY=…          # your key — never commit
+export YSR_ONLINE_MODEL=recursive/flint-v1.0:free
 ```
 
 ## Prerequisites

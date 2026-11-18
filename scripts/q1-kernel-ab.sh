@@ -41,9 +41,9 @@ rebuild_install
 bench "A_baseline_rpb4"
 
 # B: Ampere GENERIC Q1_0 nwarps 4→2
-python3 - <<'PY'
+python3 - <<PY
 from pathlib import Path
-p = Path("/home/sky/Desktop/YodiaV2/publish-staging/yodia-smart-router/engine/third_party/llama.cpp/ggml/src/ggml-cuda/mmvq.cu")
+p = Path(r"$LLAMA") / "ggml/src/ggml-cuda/mmvq.cu"
 t = p.read_text()
 old = """    if (table_id == MMVQ_PARAMETERS_GENERIC) {
         switch (ncols_dst) {
@@ -72,9 +72,9 @@ bench "B_q1_nwarps2"
 
 # C: force MMQ for Q1_0 tg (ne11<=1)
 restore
-python3 - <<'PY'
+python3 - <<PY
 from pathlib import Path
-p = Path("/home/sky/Desktop/YodiaV2/publish-staging/yodia-smart-router/engine/third_party/llama.cpp/ggml/src/ggml-cuda/mmvq.cu")
+p = Path(r"$LLAMA") / "ggml/src/ggml-cuda/mmvq.cu"
 t = p.read_text()
 old = """bool ggml_cuda_should_use_mmvq(enum ggml_type type, int cc, int64_t ne11) {
     if (!ggml_is_quantized(type)) {

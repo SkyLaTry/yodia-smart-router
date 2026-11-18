@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd /home/sky/Desktop/YodiaV2/publish-staging/yodia-smart-router
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
 pkill -f '/ye-llama-server|/llama-server .*-m ' 2>/dev/null || true
 sleep 1
 export YSR_DISABLE_THINKING=1
 # Best context like Yodia LMS (do not force speculative — it fights VRAM at high -c)
 unset YSR_SPECULATIVE || true
 export YSR_ENGINE_CTX=best
-node dist/router/src/cli.js engine test Bonsai-27B-Q1_0
+MODEL_ID="${1:-}"
+if [[ -n "$MODEL_ID" ]]; then
+  node dist/router/src/cli.js engine test "$MODEL_ID"
+else
+  node dist/router/src/cli.js engine test
+fi
 echo EXIT:$?

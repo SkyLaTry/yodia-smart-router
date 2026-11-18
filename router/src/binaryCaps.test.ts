@@ -118,7 +118,10 @@ test("scoreBinaryForNeeds prefers Prism for PQ2 and Flint-capable for flint", ()
 });
 
 test("probeEngineBinaryCaps finds Flint on Prism wrapper when present", () => {
-  const prism = "/home/sky/.yodia-smart-router/bin/prism-llama-server";
+  const home =
+    process.env.YSR_HOME?.trim() ||
+    path.join(process.env.HOME || "", ".yodia-smart-router");
+  const prism = path.join(home, "bin", "prism-llama-server");
   if (!fs.existsSync(prism)) {
     return; /* host without Prism install */
   }

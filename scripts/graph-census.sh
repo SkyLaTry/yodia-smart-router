@@ -6,7 +6,10 @@
 # node with its op name; counting them says where a fusion pass would pay.
 set -uo pipefail
 
-B="${YSR_LLAMA_DIR:-/home/sky/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.28.2}"
+if [[ -z "${YSR_LLAMA_DIR:-}" ]]; then
+  YSR_LLAMA_DIR="$(ls -d "$HOME"/.lmstudio/extensions/backends/llama.cpp-linux-*-nvidia-cuda* 2>/dev/null | sort -V | tail -1 || true)"
+fi
+B="${YSR_LLAMA_DIR:?Set YSR_LLAMA_DIR to a llama.cpp backend directory containing llama-server}"
 MODEL="${1:?usage: graph-census.sh <model.gguf> [out]}"
 OUT="${2:-/tmp/graph-census.log}"
 PORT="${PORT:-18995}"
