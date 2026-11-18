@@ -120,6 +120,42 @@ test("resolveCatalogModel heals missing AppData path onto live -lms twin", () =>
   }
 });
 
+test("normalizeCatalogId strips nested prefixes and resolveCatalogModel matches by file path", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ysr-cat-path-"));
+  const prevHome = process.env.YSR_HOME;
+  const prevCache = process.env.YSR_ENGINE_CACHE;
+  process.env.YSR_HOME = dir;
+  process.env.YSR_ENGINE_CACHE = path.join(dir, "models");
+  try {
+    fs.mkdirSync(process.env.YSR_ENGINE_CACHE, { recursive: true });
+    assert.equal(
+      normalizeCatalogId("local/engine/ysr:Bonsai-27B-Q1_0"),
+      "Bonsai-27B-Q1_0",
+    );
+    const blob = path.join(dir, "sha256-deadbeef");
+    const mmproj = path.join(dir, "sha256-mmproj");
+    fs.writeFileSync(blob, "GGUF-fake");
+    fs.writeFileSync(mmproj, "GGUF-mmproj");
+    upsertCatalogModel({
+      id: "qwen3-vl-latest",
+      name: "qwen3-vl:latest",
+      path: blob,
+      mmproj_path: mmproj,
+      bytes: 9,
+      installed_at: new Date().toISOString(),
+    });
+    const resolved = resolveCatalogModel(blob);
+    assert.equal(resolved?.id, "qwen3-vl-latest");
+    assert.equal(resolved?.mmproj_path, mmproj);
+  } finally {
+    if (prevHome === undefined) delete process.env.YSR_HOME;
+    else process.env.YSR_HOME = prevHome;
+    if (prevCache === undefined) delete process.env.YSR_ENGINE_CACHE;
+    else process.env.YSR_ENGINE_CACHE = prevCache;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("resolveLlamaServerBinary finds something on this machine", () => {
   const bin = resolveLlamaServerBinary();
   if (!bin) {

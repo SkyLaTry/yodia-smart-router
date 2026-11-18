@@ -15,7 +15,8 @@ import {
   engineUseUnixSocket,
   ensureYsrDirs,
   probeLlamaBinaryAccel,
-  resolveLlamaServerBinary,
+  llamaBinaryLibEnv,
+  resolveLlamaServerBinary as resolveLlamaServerBinaryDefault,
   ysrHome,
 } from "./paths.js";
 import {
@@ -31,6 +32,7 @@ import {
   resolveCatalogModel,
   type CatalogModel,
 } from "./catalog.js";
+import { adoptPeerModelIntoOwnedCache } from "./modelOwnCache.js";
 import { planHierarchyTiers } from "./hierarchyPlan.js";
 import { probeHardware } from "./hardware.js";
 import { resolveDraftModel } from "./draft.js";
@@ -45,7 +47,22 @@ import {
   readEngineProfile,
 } from "./engineProfile.js";
 import { recordFitlessLoad } from "./quality.js";
-import { ggufLooksReasoning, readGgufMeta } from "./gguf.js";
+import {
+  ggufLooksGlm47StyleTools,
+  ggufLooksReasoning,
+  readGgufMeta,
+} from "./gguf.js";
+import {
+  fatalEngineLoadErrorFromLog,
+  inspectGgufPathRuntimeCompat,
+  llamaBinarySupportsPrismPrivatePacking,
+} from "./ggufCompat.js";
+import { maybeWriteSanitizedChatTemplate } from "./chatTemplateCompat.js";
+import {
+  probeEngineBinaryCaps,
+  resolveLlamaServerBinaryForNeeds,
+  runtimeNeedsForGguf,
+} from "./binaryCaps.js";
 import { describePlacement } from "./placement.js";
 import {
   buildContextStepDownLadder,
@@ -60,7 +77,6 @@ import {
 } from "./engineLaunch.js";
 import { resolveYeGate } from "./profileGate.js";
 import { planExactPath } from "./exactPathPlan.js";
-import { probeEngineBinaryCaps } from "./binaryCaps.js";
 
 export type EngineStatus = {
   running: boolean;
@@ -122,13 +138,19 @@ export function inferLaunchFlagsFromArgv(argv: string[]): {
   speculative: boolean;
   draftModel: string | null;
   mmprojPath: string | null;
+  modelPath: string | null;
 } {
   let flashAttn = false;
   let speculative = false;
   let draftModel: string | null = null;
   let mmprojPath: string | null = null;
+  let modelPath: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if ((a === "-m" || a === "--model") && argv[i + 1]) {
+      modelPath = argv[i + 1];
+      continue;
+    }
     if (a === "-fa" || a === "--flash-attn") {
       const v = (argv[i + 1] || "").toLowerCase();
       flashAttn = v === "" || v === "on" || v === "1" || v === "true";
@@ -148,7 +170,7 @@ export function inferLaunchFlagsFromArgv(argv: string[]): {
       draftModel = argv[i + 1];
     }
   }
-  return { flashAttn, speculative, draftModel, mmprojPath };
+  return { flashAttn, speculative, draftModel, mmprojPath, modelPath };
 }
 
 
@@ -482,9 +504,8 @@ function curlJsonGet<T>(url: string, timeoutSec = 3): T | null {
   }
 }
 
-/** Live llama-server `meta.n_ctx` from `/v1/models`. */
+/** Live llama-server `meta.n_ctx` from `/v1/models` (1 request; no extra probeHealthy). */
 export async function probeLiveEngineContext(): Promise<number | null> {
-  if (!(await probeHealthy())) return null;
   type ModelsBody = { data?: Array<{ meta?: { n_ctx?: number } }> };
   const r = await engineHttpRequest("/v1/models", { timeoutMs: 3_000 });
   if (!r.ok) return null;
@@ -497,12 +518,34 @@ export async function probeLiveEngineContext(): Promise<number | null> {
   }
 }
 
+/** Single-shot health + live context probe (avoids 4-7 sequential HTTP calls). */
+async function probeEngineReadyAndContext(): Promise<{
+  healthy: boolean;
+  liveCtx: number | null;
+}> {
+  type ModelsBody = { data?: Array<{ meta?: { n_ctx?: number } }> };
+  const r = await engineHttpRequest("/v1/models", { timeoutMs: 3_000 });
+  if (r.ok) {
+    let liveCtx: number | null = null;
+    try {
+      const body = JSON.parse(r.body.toString("utf8")) as ModelsBody;
+      const nCtx = body?.data?.[0]?.meta?.n_ctx;
+      if (typeof nCtx === "number" && nCtx > 0) liveCtx = nCtx;
+    } catch {
+      /* ignore parse */
+    }
+    return { healthy: true, liveCtx };
+  }
+  const ok = await engineHttpOk("/health", 2_000);
+  return { healthy: ok, liveCtx: null };
+}
+
 async function syncLiveEngineContext(): Promise<number | null> {
   const live = await probeLiveEngineContext();
   if (!live) return null;
   state.contextSize = live;
   const persisted = readPersisted();
-  if (persisted) {
+  if (persisted && persisted.contextSize !== live) {
     writePersisted({ ...persisted, contextSize: live });
   }
   return live;
@@ -521,6 +564,12 @@ async function waitHealthy(timeoutMs = 120_000): Promise<boolean> {
     ? `uds:${engineSocketPath()}`
     : `tcp:127.0.0.1:${enginePort()}`;
   while (Date.now() - start < timeoutMs) {
+    if (
+      state.proc &&
+      (state.proc.exitCode !== null || state.proc.signalCode !== null)
+    ) {
+      return false;
+    }
     if (await probeHealthy()) return true;
     /* llama-server often binds before /health answers. If mute after bind,
      * treat as hung (true OOM/ctx stall) — not a firewall TCP drop. */
@@ -606,13 +655,15 @@ export async function adoptEngineIfRunning(): Promise<EngineStatus> {
     /* Backfill status fields for older engine.json written before this schema. */
     if (
       typeof persisted.flashAttn !== "boolean" ||
-      typeof persisted.speculative !== "boolean"
+      typeof persisted.speculative !== "boolean" ||
+      persisted.mmprojPath === undefined
     ) {
       writePersisted({
         ...persisted,
         flashAttn: state.flashAttn,
         speculative: state.speculative,
         draftModel: state.draftModel,
+        mmprojPath: state.mmprojPath,
         nLayers: state.nLayers ?? persisted.nLayers,
       });
     }
@@ -624,21 +675,30 @@ export async function adoptEngineIfRunning(): Promise<EngineStatus> {
   }
   if (await probeHealthy()) {
     const pid = findListenerPid(enginePort());
-    const modelId = persisted?.modelId || "tinyllama-1.1b-chat-q2k";
+    const argv = pid ? readProcArgv(pid) : null;
+    const inferred = argv ? inferLaunchFlagsFromArgv(argv) : null;
+    const inferredModelPath = inferred?.modelPath || null;
+    const matchedCatalog = inferredModelPath
+      ? resolveCatalogModel(inferredModelPath)
+      : null;
     const modelPath =
       persisted?.modelPath ||
-      findCatalogModel(modelId)?.path ||
+      inferredModelPath ||
+      (persisted?.modelId ? findCatalogModel(persisted.modelId)?.path : null) ||
       null;
+    const modelId =
+      persisted?.modelId ||
+      matchedCatalog?.id ||
+      (modelPath ? path.basename(modelPath, ".gguf") : "unknown");
     const binary =
-      persisted?.binary || resolveLlamaServerBinary() || "unknown";
+      persisted?.binary || resolveLlamaServerBinaryDefault() || "unknown";
     state.proc = null;
     state.modelId = modelId;
     state.modelPath = modelPath;
     state.binary = binary === "unknown" ? null : binary;
     if (persisted) {
       applyAdoptedLaunchFlags({ ...persisted, pid: pid ?? persisted.pid }, pid);
-    } else if (pid) {
-      const inferred = inferLaunchFlagsFromArgv(readProcArgv(pid) || []);
+    } else if (inferred) {
       state.flashAttn = inferred.flashAttn;
       state.speculative = inferred.speculative;
       state.draftModel = inferred.draftModel;
@@ -658,6 +718,7 @@ export async function adoptEngineIfRunning(): Promise<EngineStatus> {
         flashAttn: state.flashAttn,
         speculative: state.speculative,
         draftModel: state.draftModel,
+        mmprojPath: state.mmprojPath,
         lastActivityAt: persisted?.lastActivityAt,
       });
     }
@@ -730,13 +791,14 @@ export function getEngineHealthSnapshot(): {
   mmprojPath: string | null;
 } {
   const persisted = readPersisted();
-  const pid: number | null =
+  const ownedOrPersistedPid: number | null =
     state.proc && state.proc.exitCode === null && state.proc.pid
       ? state.proc.pid
       : persisted && pidAlive(persisted.pid)
         ? persisted.pid
         : null;
-  const running = Boolean(pid) || findListenerPid(enginePort()) != null;
+  const pid = ownedOrPersistedPid ?? findListenerPid(enginePort());
+  const running = pid != null;
   return {
     running,
     phase: running ? "running" : "idle",
@@ -744,7 +806,7 @@ export function getEngineHealthSnapshot(): {
     baseUrl: engineBaseUrl(),
     modelId: state.modelId || persisted?.modelId || null,
     modelPath: state.modelPath || persisted?.modelPath || null,
-    pid: pid ?? findListenerPid(enginePort()),
+    pid,
     contextSize: state.contextSize ?? persisted?.contextSize ?? null,
     mmprojPath: state.mmprojPath || persisted?.mmprojPath || null,
   };
@@ -848,6 +910,78 @@ export async function stopEngine(): Promise<void> {
 }
 
 /**
+ * Clamp requested context floor against the model's GGUF max and env/step-down caps.
+ * Prevents reload thrash on models whose native context_length < HARNESS_CTX_FLOOR.
+ *
+ * `YSR_CTX_CAP` below the harness floor is ignored when the GGUF can do ≥65k —
+ * leftover bench caps (e.g. 8192) must not pin ExactPath undersized for EVO.
+ * Health step-down still uses `ctxCap` (explicit ladder), not the env.
+ */
+export function computeEffectiveRequiredContext(opts: {
+  requestedCtx?: number | null;
+  modelMaxCtx?: number | null;
+  envCap?: number | null;
+  ctxCap?: number | null;
+}): number {
+  const rawRequired =
+    opts.requestedCtx && opts.requestedCtx > 0
+      ? Math.floor(opts.requestedCtx)
+      : HARNESS_CTX_FLOOR;
+  const modelMax =
+    opts.modelMaxCtx && opts.modelMaxCtx > 0
+      ? Math.max(2_048, Math.floor(opts.modelMaxCtx))
+      : Number.POSITIVE_INFINITY;
+  let cap = modelMax;
+  if (opts.envCap && opts.envCap > 0) {
+    const env = Math.floor(opts.envCap);
+    const ignoreStaleBenchCap =
+      env < HARNESS_CTX_FLOOR && modelMax >= HARNESS_CTX_FLOOR;
+    if (!ignoreStaleBenchCap) {
+      cap = Math.min(cap, env);
+    }
+  }
+  if (opts.ctxCap && opts.ctxCap > 0) {
+    cap = Math.min(cap, Math.floor(opts.ctxCap));
+  }
+  return Math.max(1, Math.min(rawRequired, cap));
+}
+
+/**
+ * After a successful ExactPath load from peer weights, copy into YSR's owned
+ * models dir when disk allows. Aligns resident identity to the owned path so
+ * the next ensure does not thrash-reload; mmap still holds the peer FD until unload.
+ */
+function adoptOwnedAfterSuccessfulLoad(
+  model: CatalogModel | null,
+): CatalogModel | null {
+  if (!model) return null;
+  try {
+    const adopted = adoptPeerModelIntoOwnedCache(model);
+    if (
+      adopted.path !== model.path &&
+      state.modelPath &&
+      (path.resolve(state.modelPath) === path.resolve(model.path) ||
+        (adopted.peer_source_path &&
+          path.resolve(state.modelPath) ===
+            path.resolve(adopted.peer_source_path)))
+    ) {
+      state.modelPath = adopted.path;
+      const persisted = readPersisted();
+      if (persisted) {
+        writePersisted({ ...persisted, modelPath: adopted.path });
+      }
+    }
+    return adopted;
+  } catch (err) {
+    fs.appendFileSync(
+      path.join(ysrHome(), "logs", "engine.log"),
+      `own-cache: adopt error: ${err instanceof Error ? err.message : String(err)}\n`,
+    );
+    return model;
+  }
+}
+
+/**
  * Ensure ExactPath llama-server is serving the given catalog model.
  * Independent of LM Studio / Ollama apps.
  */
@@ -869,16 +1003,11 @@ export async function ensureEngineModel(
   },
 ): Promise<EngineStatus> {
   ensureYsrDirs();
-  await adoptEngineIfRunning();
-
-  const binary = resolveLlamaServerBinary();
-  if (!binary) {
-    return {
-      ...getEngineStatus(),
-      running: false,
-      error:
-        "No llama-server binary found. Set YSR_LLAMA_SERVER, install llama.cpp, or keep an LM Studio backend on disk.",
-    };
+  const ownedProcLive = Boolean(
+    state.proc && state.proc.exitCode === null && state.proc.pid && pidAlive(state.proc.pid),
+  );
+  if (!ownedProcLive) {
+    await adoptEngineIfRunning();
   }
 
   let model: CatalogModel | null = resolveCatalogModel(modelIdOrPath);
@@ -899,20 +1028,129 @@ export async function ensureEngineModel(
     };
   }
 
+  /* Pick binary for this GGUF (Flint arch / Jinja \\xHH / Prism PQ2) before
+   * preflight — same class of fix as LMS 0.4.28 (#30928/#30929). */
+  let chatTemplateHint: string | undefined;
+  let archHint: string | undefined;
+  try {
+    const earlyMeta = readGgufMeta(modelPath);
+    chatTemplateHint = earlyMeta.chatTemplate;
+    archHint = earlyMeta.architecture;
+  } catch {
+    /* path/name heuristics still apply */
+  }
+  const compat = inspectGgufPathRuntimeCompat(modelPath);
+  const runtimeNeeds = runtimeNeedsForGguf({
+    architecture: archHint,
+    chatTemplate: chatTemplateHint,
+    path: modelPath,
+  });
+  if (!compat.ok) {
+    runtimeNeeds.prismPrivatePacking = true;
+  }
+  const binary = resolveLlamaServerBinaryForNeeds(runtimeNeeds);
+  if (!binary) {
+    return {
+      ...getEngineStatus(),
+      running: false,
+      error:
+        "No llama-server binary found. Set YSR_LLAMA_SERVER, install llama.cpp, or keep an LM Studio backend on disk.",
+    };
+  }
+  /* Flint arch requires llama_model_flint (LMS 0.4.28+ / matching llama.cpp).
+   * Soft peer fallback may still return a weak binary — fail closed here. */
+  if (runtimeNeeds.flintArch && process.env.YSR_FLINT_ALLOW_WEAK !== "1") {
+    const flintCaps = probeEngineBinaryCaps(binary);
+    if (!flintCaps.flintArch) {
+      const err =
+        "This GGUF needs a llama-server with Flint support (llama_model_flint). " +
+        "Use LM Studio 0.4.28+ backend, a recent llama.cpp build with Flint, " +
+        "or set YSR_LLAMA_SERVER to that binary. Override with YSR_FLINT_ALLOW_WEAK=1 (unsupported).";
+      try {
+        fs.appendFileSync(
+          path.join(ysrHome(), "logs", "engine.log"),
+          `preflight: refuse Flint load — weak binary ${binary}\n`,
+        );
+      } catch {
+        /* ignore */
+      }
+      return {
+        ...getEngineStatus(),
+        running: false,
+        error: err,
+      };
+    }
+  }
+  try {
+    fs.appendFileSync(
+      path.join(ysrHome(), "logs", "engine.log"),
+      `binary: ${binary} needs=${JSON.stringify(runtimeNeeds)}\n`,
+    );
+  } catch {
+    /* ignore */
+  }
+
+  /* Prism PQ2_0/PTQ1_0 (ggml 142/143) — stock ExactPath cannot load; never
+   * burn minutes of ctx step-down pretending it is a context/VRAM problem.
+   * Skip the refuse when the resolved binary is a PrismML fork (or
+   * YSR_ALLOW_PRISM_PACKING=1 / YSR_LLAMA_SERVER points at one). */
+  if (!compat.ok) {
+    if (!llamaBinarySupportsPrismPrivatePacking(binary)) {
+      const err =
+        compat.message ||
+        `GGUF packing unsupported by ExactPath llama-server (${compat.packing || "unknown"}).`;
+      try {
+        fs.appendFileSync(
+          path.join(ysrHome(), "logs", "engine.log"),
+          `preflight: refuse load — ${err}\n`,
+        );
+      } catch {
+        /* ignore */
+      }
+      return {
+        ...getEngineStatus(),
+        running: false,
+        error: err,
+      };
+    }
+    try {
+      fs.appendFileSync(
+        path.join(ysrHome(), "logs", "engine.log"),
+        `preflight: allow Prism-private ${compat.packing || "pack"} via ${binary}\n`,
+      );
+    } catch {
+      /* ignore */
+    }
+  }
+
   const modelId = model?.id || path.basename(modelPath, ".gguf");
   const st = getEngineStatus();
-  const healthy = st.running ? await probeHealthy() : false;
-  if (st.running && st.modelPath === modelPath && healthy) {
-    const liveCtx = await probeLiveEngineContext();
-    // Job/harness floor only — never tear down a ≥65k (or explicit) resident
-    // just because a fresh VRAM-max plan is larger (65k→232k thrash killed GPU
-    // residency and made successive same-model turns wait minutes with idle GPU).
-    // Do NOT compare live vs power-planned size when contextSize is pinned —
-    // that reintroduced the thrash as needPlanReload.
-    const requiredCtx =
-      opts?.contextSize && opts.contextSize > 0
-        ? Math.floor(opts.contextSize)
-        : HARNESS_CTX_FLOOR;
+  const sameResidentPath =
+    st.running &&
+    Boolean(st.modelPath) &&
+    path.resolve(st.modelPath!) === path.resolve(modelPath);
+  const probe = sameResidentPath
+    ? await probeEngineReadyAndContext()
+    : { healthy: false, liveCtx: null as number | null };
+  if (sameResidentPath && probe.healthy) {
+    const liveCtx = probe.liveCtx;
+    let modelMaxCtx = model?.context_length;
+    if (!modelMaxCtx || modelMaxCtx <= 0) {
+      try {
+        modelMaxCtx = readGgufMeta(modelPath).contextLength;
+      } catch {
+        modelMaxCtx = undefined;
+      }
+    }
+    const envCap = Number(process.env.YSR_CTX_CAP || 0);
+    // Job/harness floor clamped to model's achievable max — never tear down
+    // an already-maxed <65k model or a ≥65k resident on every turn.
+    const requiredCtx = computeEffectiveRequiredContext({
+      requestedCtx: opts?.contextSize,
+      modelMaxCtx,
+      envCap: Number.isFinite(envCap) && envCap > 0 ? envCap : undefined,
+      ctxCap: opts?.ctxCap,
+    });
     const plannedMmproj = resolveEngineMmprojPath(model, modelPath);
     const runningMmproj = (st.mmprojPath || "").trim();
     const needVisionReload =
@@ -935,10 +1173,17 @@ export async function ensureEngineModel(
     } else {
       /* live meets job/harness floor (incl. llama-server align), probe failed,
        * or live is larger than a free-VRAM-shrunken plan — keep resident. */
-      await syncLiveEngineContext();
+      if (liveCtx != null) {
+        state.contextSize = liveCtx;
+        const persisted = readPersisted();
+        if (persisted && persisted.contextSize !== liveCtx) {
+          writePersisted({ ...persisted, contextSize: liveCtx });
+        }
+      }
+      adoptOwnedAfterSuccessfulLoad(model);
       return getEngineStatus();
     }
-  } else if (st.running && !healthy) {
+  } else if (st.running && sameResidentPath && !probe.healthy) {
     /* Pid present (or zombie) but HTTP dead — reap before reload so the next
      * request does not sit on health timeouts with VRAM still reserved. */
     fs.appendFileSync(
@@ -1077,10 +1322,56 @@ export async function ensureEngineModel(
     "--slot-save-path",
     slotsDir,
   ];
-  /* GGUF chat-template reasoning (Bonsai/Qwen) → extract <think> into
-   * reasoning_content so harness thinking UI streams separately from answer. */
-  if (ggufLooksReasoning(meta)) {
+  /* Flint / modern Jinja: if the GGUF template uses \xHH and this binary's
+   * lexer cannot parse it (pre-#30929), pass a sanitized template file —
+   * same class of fix as LM Studio 0.4.28. */
+  const needs = runtimeNeedsForGguf({
+    architecture: meta.architecture,
+    chatTemplate: meta.chatTemplate,
+    path: modelPath,
+  });
+  const glm47Style = ggufLooksGlm47StyleTools({
+    architecture: meta.architecture,
+    chatTemplate: meta.chatTemplate,
+    path: modelPath,
+  });
+  if (needs.flintArch && !caps.flintArch) {
+    fs.appendFileSync(
+      path.join(ysrHome(), "logs", "engine.log"),
+      `warn: GGUF arch looks like Flint but binary may lack llama_model_flint (${binary})\n`,
+    );
+  }
+  const patchedTpl = maybeWriteSanitizedChatTemplate({
+    template: meta.chatTemplate || "",
+    binarySupportsJinjaHex: caps.jinjaHexEscapes,
+  });
+  if (patchedTpl?.path && caps.chatTemplateFile) {
+    args.push("--chat-template-file", patchedTpl.path);
+    fs.appendFileSync(
+      path.join(ysrHome(), "logs", "engine.log"),
+      `chat-template: sanitized hex escapes → ${patchedTpl.path}\n`,
+    );
+  } else if (patchedTpl && !caps.chatTemplateFile) {
+    fs.appendFileSync(
+      path.join(ysrHome(), "logs", "engine.log"),
+      `warn: template needs \\xHH sanitize but binary lacks --chat-template-file\n`,
+    );
+  }
+  /* Reasoning extract → message.reasoning_content. For glm47/Flint family this
+   * is ExactPath's equivalent of vLLM --reasoning-parser glm47 (llama-server
+   * only offers deepseek/deepseek-legacy/none). Non-glm47 reasoning GGUFs
+   * (Qwen/Bonsai) keep the same deepseek extract. */
+  const reasoningTpl = ggufLooksReasoning(meta);
+  if (reasoningTpl) {
     args.push("--reasoning-format", "deepseek");
+  }
+  if (glm47Style) {
+    fs.appendFileSync(
+      path.join(ysrHome(), "logs", "engine.log"),
+      reasoningTpl
+        ? "chat-path: glm47-style tools (+ deepseek reasoning extract)\n"
+        : "chat-path: glm47-style tools\n",
+    );
   }
   if (mmproj && fs.existsSync(mmproj)) {
     args.push("--mmproj", mmproj);
@@ -1093,7 +1384,11 @@ export async function ensureEngineModel(
     args.push("-fa", "on");
   }
   if (process.env.YSR_NO_MMAP === "1") {
-    args.push("--no-mmap");
+    if (caps.loadMode || llamaBinarySupportsPrismPrivatePacking(binary)) {
+      args.push("--load-mode", "none");
+    } else {
+      args.push("--no-mmap");
+    }
   }
   args.push(
     ...exact.moeArgs,
@@ -1231,8 +1526,10 @@ export async function ensureEngineModel(
     stdio: ["ignore", logFd, logFd],
     detached: false,
     cwd: path.dirname(binary),
+    /* llamaBinaryLibEnv puts the binary's own libs first and strips foreign
+     * LMS/llama.cpp backend dirs so ambient CUDA probes cannot break Vulkan. */
     env: withCudaLibraryPath(binary, accel, {
-      ...process.env,
+      ...llamaBinaryLibEnv(binary),
       ...yeGate.env,
       GGML_YE_ESTIMATE: yeOn ? "1" : "0",
       YSR_QUALITY_MODE: qMode,
@@ -1299,6 +1596,34 @@ export async function ensureEngineModel(
   if (!ok) {
     const tried = [...(opts?._triedCtx ?? []), exact.contextSize];
     await stopEngine();
+    const logPath = path.join(ysrHome(), "logs", "engine.log");
+    let logTail = "";
+    try {
+      if (fs.existsSync(logPath)) {
+        const raw = fs.readFileSync(logPath, "utf8");
+        logTail = raw.slice(Math.max(0, raw.length - 12_000));
+      }
+    } catch {
+      /* ignore */
+    }
+    const fatalLoad = fatalEngineLoadErrorFromLog(logTail);
+    if (fatalLoad) {
+      try {
+        fs.appendFileSync(
+          logPath,
+          `fatal-load: skip ctx step-down — ${fatalLoad}\n`,
+        );
+      } catch {
+        /* ignore */
+      }
+      return {
+        ...getEngineStatus(),
+        running: false,
+        error: fatalLoad,
+        speculative: speculativeOn,
+        draftModel: spec.useDraft ? draftPath || null : null,
+      };
+    }
     const ensureStarted =
       opts?._ensureStartedAt ?? Date.now();
     const stepCount = (opts?._stepDownCount ?? 0) + 1;
@@ -1387,6 +1712,9 @@ export async function ensureEngineModel(
       );
     }
   }
+
+  /* Peer → owned cache after first successful load (disk-capacity gated). */
+  adoptOwnedAfterSuccessfulLoad(model);
 
   return {
     ...getEngineStatus(),

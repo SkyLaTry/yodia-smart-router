@@ -18,6 +18,19 @@ export function lmStudioModelsRoot(): string {
   );
 }
 
+/**
+ * True for multimodal projector GGUFs — never catalogued as Engine chat models.
+ * Matches `mmproj-….gguf` and LMS-style `…-mmproj-Q8_0.gguf` / `….mmproj.….gguf`.
+ */
+export function isMmprojGgufName(nameOrPath: string): boolean {
+  const base = path.basename(nameOrPath).toLowerCase();
+  if (!base.endsWith(".gguf")) return false;
+  const stem = base.slice(0, -".gguf".length);
+  if (stem.startsWith("mmproj")) return true;
+  if (/(?:^|[-_.])mmproj(?:[-_.]|$)/.test(stem)) return true;
+  return false;
+}
+
 function walkGgufs(dir: string, out: string[], depth: number): void {
   if (depth < 0 || !fs.existsSync(dir)) return;
   let entries: fs.Dirent[];
@@ -30,8 +43,7 @@ function walkGgufs(dir: string, out: string[], depth: number): void {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) walkGgufs(p, out, depth - 1);
     else if (e.isFile() && e.name.toLowerCase().endsWith(".gguf")) {
-      /* skip multimodal projectors as primary models */
-      if (/^mmproj/i.test(e.name)) continue;
+      if (isMmprojGgufName(e.name)) continue;
       out.push(p);
     }
   }
@@ -41,17 +53,21 @@ export function findSiblingMmproj(modelPath: string): string | null {
   const dir = path.dirname(modelPath);
   const base = path.basename(modelPath, ".gguf");
   try {
+    const hits: string[] = [];
     for (const name of fs.readdirSync(dir)) {
-      if (!/^mmproj/i.test(name) || !name.toLowerCase().endsWith(".gguf")) {
-        continue;
-      }
-      const full = path.join(dir, name);
-      /* Prefer name containing model family token */
-      if (name.toLowerCase().includes(base.split("-")[0]!.toLowerCase())) {
-        return full;
-      }
-      return full;
+      if (!name.toLowerCase().endsWith(".gguf")) continue;
+      if (!isMmprojGgufName(name)) continue;
+      hits.push(path.join(dir, name));
     }
+    if (!hits.length) return null;
+    const family = (base.split("-")[0] || "").toLowerCase();
+    if (family) {
+      const preferred = hits.find((p) =>
+        path.basename(p).toLowerCase().includes(family),
+      );
+      if (preferred) return preferred;
+    }
+    return hits[0] || null;
   } catch {
     /* ignore */
   }
@@ -72,7 +88,7 @@ export function importGgufPath(
   if (!full.toLowerCase().endsWith(".gguf")) {
     throw new Error(`Not a GGUF: ${full}`);
   }
-  if (/^mmproj/i.test(path.basename(full))) {
+  if (isMmprojGgufName(full)) {
     throw new Error(`Refusing to import mmproj as primary model: ${full}`);
   }
 
@@ -118,6 +134,8 @@ export function importGgufPath(
     role: opts?.role || "target",
     source_url: `file://${full}`,
     mmproj_path: mmproj || undefined,
+    /* Peer path-register — owned copy happens after first successful ExactPath load. */
+    owned: false,
   };
   upsertCatalogModel(row);
   return row;

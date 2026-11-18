@@ -15,15 +15,18 @@ export type HardwareProbe = HardwareSnapshot & {
   vramFreeBytes?: number;
 };
 
-function readMemAvailable(): number {
+function readMeminfo(): { available: number; total: number } {
   try {
     const raw = fs.readFileSync("/proc/meminfo", "utf8");
-    const m = /MemAvailable:\s+(\d+)\s+kB/i.exec(raw);
-    if (m) return Number(m[1]) * 1024;
+    const avail = /MemAvailable:\s+(\d+)\s+kB/i.exec(raw);
+    const total = /MemTotal:\s+(\d+)\s+kB/i.exec(raw);
+    const available = avail ? Number(avail[1]) * 1024 : 16 * 1024 ** 3;
+    const tot = total ? Number(total[1]) * 1024 : available;
+    return { available, total: Math.max(available, tot) };
   } catch {
     /* ignore */
   }
-  return 16 * 1024 ** 3;
+  return { available: 16 * 1024 ** 3, total: 16 * 1024 ** 3 };
 }
 
 function readDiskFree(pathHint = "/home"): number {
@@ -85,7 +88,9 @@ function probeHardwareCached(): HardwareProbe {
 }
 
 function probeHardwareUncached(): HardwareProbe {
-  const ramBytes = readMemAvailable();
+  const mem = readMeminfo();
+  const ramBytes = mem.available;
+  const ramTotalBytes = mem.total;
   const diskBytes = readDiskFree(process.env.HOME || "/home");
   let backend: GpuBackend = "cpu";
   let vramBytes = 0;
@@ -165,6 +170,7 @@ function probeHardwareUncached(): HardwareProbe {
 
   return {
     ramBytes,
+    ramTotalBytes,
     vramBytes,
     vramFreeBytes,
     diskBytes,

@@ -17,6 +17,7 @@ import {
   VRAM_HEADROOM_BYTES,
 } from "./contextPlan.js";
 import type { HardwareSnapshot } from "./loadPlanner.js";
+import { usableHostRamForWeights } from "./ramBudget.js";
 
 export type ComputeMode = "auto" | "gpu" | "hybrid" | "cpu";
 
@@ -103,7 +104,11 @@ export function planOffloadPack(opts: {
   });
   const contextSize = best.contextSize;
   const kvNeeded = Math.ceil(contextSize * bpt * nParallel);
-  const fitless = opts.weightBytes > opts.hw.ramBytes;
+  const ramBudget = usableHostRamForWeights({
+    ramAvailableBytes: opts.hw.ramBytes,
+    ramTotalBytes: opts.hw.ramTotalBytes,
+  });
+  const fitless = opts.weightBytes > ramBudget + Math.max(0, opts.hw.vramBytes);
 
   if (mode === "cpu" || opts.hw.cpuOnly || opts.hw.vramBytes <= 0) {
     return {

@@ -7,7 +7,10 @@ import {
 } from "./offloadPlan.js";
 
 export type HardwareSnapshot = {
+  /** MemAvailable (or free estimate) — live headroom. */
   ramBytes: number;
+  /** MemTotal when known — used for 50%/33% spill policy. */
+  ramTotalBytes?: number;
   vramBytes: number;
   diskBytes: number;
   cpuOnly: boolean;

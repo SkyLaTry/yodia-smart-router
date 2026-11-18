@@ -4,13 +4,22 @@
  * Every advertised field is GGUF- or catalog-geometry driven. Catalog ids and
  * marketing names never change contextLength / reasoning / load policy.
  */
-import { readCatalog, type CatalogModel } from "./catalog.js";
-import { readGgufMeta, ggufLooksReasoning } from "./gguf.js";
+import {
+  pruneMissingCatalogModels,
+  readCatalog,
+  type CatalogModel,
+} from "./catalog.js";
+import {
+  readGgufMeta,
+  ggufLooksReasoning,
+  ggufLooksGlm47StyleTools,
+} from "./gguf.js";
 import {
   HARNESS_CTX_FLOOR,
   resolveModelMaxCtx,
 } from "./contextPlan.js";
 import { scanPeerModelStores } from "./discover.js";
+import { isMmprojGgufName } from "./lmsImport.js";
 
 export type ProviderModelEntry = {
   id: string;
@@ -70,6 +79,26 @@ export function resolveCatalogReasoning(m: CatalogModel): boolean {
   }
 }
 
+/** GLM-4.7 / Flint tool-template family — drives ExactPath salvage path. */
+export function resolveCatalogGlm47StyleTools(m: CatalogModel): boolean {
+  if (process.env.YSR_SKIP_GGUF_REASONING === "1") {
+    /* Same skip as reasoning header reads on /v1/models hot path. */
+    const p = (m.path || "").toLowerCase();
+    return /(?:^|[/\\_.-])flint(?:[/\\_.-]|$)/i.test(p);
+  }
+  try {
+    const meta = readGgufMeta(m.path);
+    return ggufLooksGlm47StyleTools({
+      architecture: meta.architecture,
+      chatTemplate: meta.chatTemplate,
+      path: m.path,
+    });
+  } catch {
+    const p = (m.path || "").toLowerCase();
+    return /(?:^|[/\\_.-])flint(?:[/\\_.-]|$)/i.test(p);
+  }
+}
+
 function maxCatalogContextLength(models: CatalogModel[]): number {
   let max = HARNESS_CTX_FLOOR;
   for (const m of models) {
@@ -96,20 +125,24 @@ export function buildProviderModels(opts?: {
   if (opts?.scanPeers !== false) {
     scanPeerModelStores();
   }
+  pruneMissingCatalogModels();
   const includeDrafts = opts?.includeDrafts ?? true;
   const cat = readCatalog();
-  const autoCtx = maxCatalogContextLength(
-    cat.models.filter((m) => includeDrafts || m.role !== "draft"),
+  const loadable = cat.models.filter(
+    (m) =>
+      !isMmprojGgufName(m.path) &&
+      !isMmprojGgufName(m.id) &&
+      (includeDrafts || m.role !== "draft"),
   );
+  const autoCtx = maxCatalogContextLength(loadable);
   const out: ProviderModelEntry[] = [
     {
       id: "ysr/auto",
-      name: "Yodia Smart Router (auto · best Engine model)",
+      name: "Yodia Smart Router (auto · per-turn intent pick)",
       contextLength: autoCtx,
     },
   ];
-  for (const m of cat.models) {
-    if (!includeDrafts && m.role === "draft") continue;
+  for (const m of loadable) {
     const contextLength = resolveCatalogContextLength(m);
     const reasoning = resolveCatalogReasoning(m);
     out.push({

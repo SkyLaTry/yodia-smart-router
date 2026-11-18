@@ -4,7 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { test, after } from "node:test";
 import { cudaVendorLibDirs } from "./engineLaunch.js";
-import { isManagedEngineBinary, ysrHome } from "./paths.js";
+import {
+  healStaleYsrCtxCap,
+  isManagedEngineBinary,
+  loadYsrRouterEnv,
+  ysrHome,
+} from "./paths.js";
 
 /** Isolate from the user's LMS-symlinked ~/.yodia-smart-router/bin. */
 const fixtureHome = fs.mkdtempSync(path.join(os.tmpdir(), "ysr-paths-"));
@@ -84,4 +89,46 @@ test("borrowed backends keep their own vendored runtime", () => {
   );
   const dirs = cudaVendorLibDirs(lms);
   assert.equal(dirs[0], path.dirname(lms));
+});
+
+test("healStaleYsrCtxCap drops sub-floor YSR_CTX_CAP from env + router.env", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ysr-ctxcap-"));
+  const envFile = path.join(home, "router.env");
+  fs.writeFileSync(
+    envFile,
+    "YSR_VISION=0\nYSR_CTX_CAP=8192\nYSR_MTP=0\n",
+    "utf8",
+  );
+  const env: NodeJS.ProcessEnv = { YSR_CTX_CAP: "8192" };
+  assert.equal(healStaleYsrCtxCap({ env, routerEnvPath: envFile }), true);
+  assert.equal(env.YSR_CTX_CAP, undefined);
+  const healed = fs.readFileSync(envFile, "utf8");
+  assert.match(healed, /# YSR_CTX_CAP=8192/);
+  assert.doesNotMatch(healed, /^YSR_CTX_CAP=8192$/m);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("loadYsrRouterEnv never applies sub-floor YSR_CTX_CAP", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ysr-loadenv-"));
+  const prevHome = process.env.YSR_HOME;
+  const prevCap = process.env.YSR_CTX_CAP;
+  process.env.YSR_HOME = home;
+  delete process.env.YSR_CTX_CAP;
+  try {
+    fs.mkdirSync(home, { recursive: true });
+    fs.writeFileSync(
+      path.join(home, "router.env"),
+      "YSR_CTX_CAP=8192\nYSR_VISION=0\n",
+      "utf8",
+    );
+    loadYsrRouterEnv();
+    assert.equal(process.env.YSR_CTX_CAP, undefined);
+    assert.equal(process.env.YSR_VISION, "0");
+  } finally {
+    if (prevHome === undefined) delete process.env.YSR_HOME;
+    else process.env.YSR_HOME = prevHome;
+    if (prevCap === undefined) delete process.env.YSR_CTX_CAP;
+    else process.env.YSR_CTX_CAP = prevCap;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });

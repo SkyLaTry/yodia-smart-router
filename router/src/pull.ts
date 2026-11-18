@@ -3,6 +3,8 @@ import http from "node:http";
 import https from "node:https";
 import path from "node:path";
 import { upsertCatalogModel, slugFromUrl, type CatalogModel } from "./catalog.js";
+import { readGgufMeta } from "./gguf.js";
+import { findSiblingMmproj } from "./lmsImport.js";
 import { ensureYsrDirs, modelsDir } from "./paths.js";
 
 export type PullProgress = {
@@ -29,6 +31,13 @@ export async function pullModel(opts: {
   await downloadToFile(opts.url, partial, opts.onProgress);
   fs.renameSync(partial, dest);
   const st = fs.statSync(dest);
+  let context_length: number | undefined;
+  try {
+    context_length = readGgufMeta(dest).contextLength;
+  } catch {
+    /* optional */
+  }
+  const mmproj = findSiblingMmproj(dest);
   const row: CatalogModel = {
     id,
     name: opts.name || id,
@@ -36,6 +45,8 @@ export async function pullModel(opts: {
     source_url: opts.url,
     bytes: st.size,
     installed_at: new Date().toISOString(),
+    ...(context_length ? { context_length } : {}),
+    ...(mmproj ? { mmproj_path: mmproj } : {}),
   };
   upsertCatalogModel(row);
   return row;

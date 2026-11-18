@@ -45,6 +45,7 @@ export function beginEngineRequest(): void {
 
 export function endEngineRequest(): void {
   engineRequestsInFlight = Math.max(0, engineRequestsInFlight - 1);
+  if (engineRequestsInFlight === 0) touchEngineActivity();
 }
 
 export function engineRequestCount(): number {
@@ -111,13 +112,20 @@ export function startIdleUnloadWatcher(): void {
     void (async () => {
       const ttl = getIdleUnloadSec();
       if (ttl <= 0) return;
-      await adoptEngineIfRunning();
-      syncEngineActivityBaseline();
-      const st = getEngineStatus();
-      if (!st.running || !lastUsedMs) return;
       if (engineRequestsInFlight > 0) return;
-      if (Date.now() - lastUsedMs < ttl * 1000) return;
-      await unloadEngine("idle_ttl");
+      if (!lastUsedMs && !getEngineStatus().running) return;
+      await withEngineLock(async () => {
+        const curTtl = getIdleUnloadSec();
+        if (curTtl <= 0) return;
+        await adoptEngineIfRunning();
+        syncEngineActivityBaseline();
+        const st = getEngineStatus();
+        if (!st.running || !lastUsedMs) return;
+        if (engineRequestsInFlight > 0) return;
+        if (Date.now() - lastUsedMs < curTtl * 1000) return;
+        await stopEngine();
+        lastUsedMs = 0;
+      });
     })();
   }, 15_000);
   /* Don't keep process alive solely for the timer if nothing else is */

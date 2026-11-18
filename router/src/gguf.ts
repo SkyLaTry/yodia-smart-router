@@ -325,6 +325,28 @@ export function ggufLooksReasoning(meta: Pick<GgufMeta, "chatTemplate">): boolea
   );
 }
 
+/**
+ * GLM-4.7 / Flint-style tool chat path (XML tool_call + arg_key + observation).
+ * Geometry/template only — never catalog id. ExactPath uses --jinja + deepseek
+ * extract for this family (vLLM's glm47 parsers map to the same stack here).
+ */
+export function ggufLooksGlm47StyleTools(
+  meta: Pick<GgufMeta, "chatTemplate" | "architecture"> & { path?: string | null },
+): boolean {
+  const arch = (meta.architecture || "").toLowerCase();
+  const p = (meta.path || "").toLowerCase();
+  if (arch.includes("flint") || /(?:^|[/\\_.-])flint(?:[/\\_.-]|$)/i.test(p)) {
+    return true;
+  }
+  const t = meta.chatTemplate || "";
+  if (!t) return false;
+  const hasToolCall = /<tool_call>/i.test(t);
+  const hasArgKey = /<arg_key>/i.test(t);
+  const hasObs =
+    /<\|observation\|>/i.test(t) || /<tool_response>/i.test(t);
+  return hasToolCall && hasArgKey && hasObs;
+}
+
 /** Weight-like 2D tensors suitable for EstimatePath profiling. */
 export function pickMatmulTensors(
   meta: GgufMeta,

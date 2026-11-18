@@ -28,10 +28,15 @@ after(() => {
   fs.rmSync(fixtureHome, { recursive: true, force: true });
 });
 
-test("ExactPath defaults to UNIX socket under YSR_HOME", () => {
+test("ExactPath defaults to UNIX socket under YSR_HOME (TCP on win32)", () => {
   delete process.env.YSR_ENGINE_TCP;
   delete process.env.YSR_ENGINE_SOCK;
   assert.equal(ysrHome(), fixtureHome);
+  if (process.platform === "win32") {
+    assert.equal(engineUseUnixSocket(), false);
+    assert.equal(engineListenHost(), "127.0.0.1");
+    return;
+  }
   assert.equal(engineUseUnixSocket(), true);
   assert.equal(engineSocketPath(), path.join(fixtureHome, "engine.sock"));
   assert.equal(engineListenHost(), engineSocketPath());

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import http from "node:http";
 import { test } from "node:test";
 import {
   applyExactPathThinkingKwargs,
   coalesceReasoningContent,
+  forwardChatCompletions,
   normalizeChatCompletionJson,
   normalizeSseDataPayload,
   sanitizeRoleLeak,
@@ -31,6 +33,31 @@ test("coalesceReasoningContent does not merge reasoning into stream deltas", () 
 test("sanitizeRoleLeak drops role-only assistant marker", () => {
   assert.equal(sanitizeRoleLeak("<|assistant|>"), "");
   assert.equal(sanitizeRoleLeak("Hi <|assistant|> there"), "Hi there");
+  assert.equal(sanitizeRoleLeak("<|observation|>"), "");
+});
+
+test("coalesceReasoningContent glm47Style salvages tool_call before strip", () => {
+  const msg: Record<string, unknown> = {
+    content:
+      "<think>plan</think>\n<|assistant|>\n<tool_call>search\n" +
+      "<arg_key>q</arg_key><arg_value>\"cats\"</arg_value>\n</tool_call>",
+  };
+  coalesceReasoningContent(msg, false, { glm47Style: true });
+  assert.equal(msg.reasoning_content, "plan");
+  assert.ok(Array.isArray(msg.tool_calls));
+  const calls = msg.tool_calls as Array<{
+    function: { name: string; arguments: string };
+  }>;
+  assert.equal(calls[0]!.function.name, "search");
+  assert.equal(JSON.parse(calls[0]!.function.arguments).q, "cats");
+  assert.equal(msg.content, "");
+});
+
+test("stripRoleTokens does not eat plain arg text without markers", () => {
+  assert.equal(
+    stripRoleTokens('<arg_key>path</arg_key><arg_value>/tmp/a</arg_value>'),
+    '<arg_key>path</arg_key><arg_value>/tmp/a</arg_value>',
+  );
 });
 
 test("stripRoleTokens keeps leading spaces for stream deltas", () => {

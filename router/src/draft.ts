@@ -64,8 +64,12 @@ function pickCompatible(
   targetPath: string,
   rows: CatalogModel[],
 ): CatalogModel | null {
+  const resolvedTarget = path.resolve(targetPath);
   const same = rows.filter(
-    (m) => fs.existsSync(m.path) && draftCompatible(targetPath, m.path),
+    (m) =>
+      fs.existsSync(m.path) &&
+      path.resolve(m.path) !== resolvedTarget &&
+      draftCompatible(targetPath, m.path),
   );
   if (!same.length) return null;
   same.sort((a, b) => (a.bytes || 0) - (b.bytes || 0));
@@ -108,8 +112,14 @@ export function resolveDraftModel(target?: CatalogModel | null): DraftPick {
   const cat = readCatalog();
   const targetPath = target?.path || "";
 
+  /* Never use the target weights as their own draft (pull-smoke marks
+   * TinyLlama role=draft — loading it as the main model must not -md itself). */
   const roleDrafts = cat.models.filter(
-    (m) => m.role === "draft" && fs.existsSync(m.path),
+    (m) =>
+      m.role === "draft" &&
+      fs.existsSync(m.path) &&
+      (!target || m.id !== target.id) &&
+      (!targetPath || path.resolve(m.path) !== path.resolve(targetPath)),
   );
   if (targetPath) {
     const matched = pickCompatible(targetPath, roleDrafts);

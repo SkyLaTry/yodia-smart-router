@@ -4,6 +4,7 @@ import {
   planExactPath,
   planMoeCacheMiB,
   placementExpertsSpilled,
+  mmapDisableLaunchArgs,
 } from "./exactPathPlan.js";
 import type { GgufMeta } from "./gguf.js";
 import { buildCensus } from "./tensorCensus.js";
@@ -119,6 +120,12 @@ test("MoE with tiny VRAM spills experts and plans n-cpu-moe", () => {
       overrideTensor: true,
       specTypes: true,
       kvQuant: true,
+      loadMode: true,
+      legacyNoMmap: false,
+      chatTemplateFile: true,
+      flintArch: false,
+      jinjaHexEscapes: true,
+      prismPrivatePacking: false,
       probed: true,
     },
   });
@@ -131,6 +138,64 @@ test("MoE with tiny VRAM spills experts and plans n-cpu-moe", () => {
   if (p.moeCacheMiB > 0) {
     assert.deepEqual(p.moeCacheArgs, ["--moe-cache", String(p.moeCacheMiB)]);
   }
+});
+
+test("mmapDisableLaunchArgs prefers --load-mode for Prism-style binaries", () => {
+  assert.deepEqual(
+    mmapDisableLaunchArgs({
+      binary: "prism",
+      moeCache: false,
+      nCpuMoe: false,
+      overrideTensor: true,
+      specTypes: false,
+      kvQuant: true,
+      loadMode: true,
+      legacyNoMmap: false,
+      chatTemplateFile: false,
+      flintArch: false,
+      jinjaHexEscapes: false,
+      prismPrivatePacking: true,
+      probed: true,
+    }),
+    ["--load-mode", "none"],
+  );
+  assert.deepEqual(
+    mmapDisableLaunchArgs({
+      binary: "legacy",
+      moeCache: false,
+      nCpuMoe: false,
+      overrideTensor: true,
+      specTypes: false,
+      kvQuant: true,
+      loadMode: false,
+      legacyNoMmap: true,
+      chatTemplateFile: false,
+      flintArch: false,
+      jinjaHexEscapes: false,
+      prismPrivatePacking: false,
+      probed: true,
+    }),
+    ["--no-mmap"],
+  );
+  assert.deepEqual(
+    mmapDisableLaunchArgs({
+      binary: "neither",
+      moeCache: false,
+      nCpuMoe: false,
+      overrideTensor: false,
+      specTypes: false,
+      kvQuant: false,
+      loadMode: false,
+      legacyNoMmap: false,
+      chatTemplateFile: false,
+      flintArch: false,
+      jinjaHexEscapes: false,
+      prismPrivatePacking: false,
+      probed: true,
+    }),
+    [],
+  );
+  assert.deepEqual(mmapDisableLaunchArgs(null), ["--no-mmap"]);
 });
 
 test("planMoeCacheMiB requires spill + binary support", () => {

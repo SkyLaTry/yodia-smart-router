@@ -40,6 +40,7 @@ import {
 import type { GgufMeta } from "./gguf.js";
 import type { EngineBinaryCaps } from "./binaryCaps.js";
 import { planMtpForTarget } from "./mtpDetect.js";
+import { usableHostRamForWeights } from "./ramBudget.js";
 
 export type ExactPathPlanInput = {
   meta: GgufMeta;
@@ -129,6 +130,21 @@ export function planMoeCacheMiB(opts: {
 export function moeCacheLaunchArgs(moeCacheMiB: number): string[] {
   if (moeCacheMiB <= 0) return [];
   return ["--moe-cache", String(moeCacheMiB)];
+}
+
+/**
+ * Disable mmap when RAM-tier weights must stay resident.
+ * Prism / LMS 2.28+ use `--load-mode none`; older llama-server uses `--no-mmap`.
+ * Never emit a flag the binary rejects (Prism: `invalid argument: --no-mmap`).
+ */
+export function mmapDisableLaunchArgs(
+  caps?: EngineBinaryCaps | null,
+): string[] {
+  if (caps?.loadMode) return ["--load-mode", "none"];
+  if (caps?.legacyNoMmap !== false) return ["--no-mmap"];
+  /* Probed binary supports neither — skip rather than crash the child. */
+  if (caps?.probed) return [];
+  return ["--no-mmap"];
 }
 
 /** Build a full ExactPath plan for this GGUF + host (pure; no process spawn). */
@@ -245,7 +261,13 @@ export function planExactPath(input: ExactPathPlanInput): ExactPathPlan {
   if (placementEnabled && !cpuOnly) {
     placement = planPlacement({
       census,
-      capacity: { gpuBytes: weightBudget, ramBytes: input.hw.ramBytes },
+      capacity: {
+        gpuBytes: weightBudget,
+        ramBytes: usableHostRamForWeights({
+          ramAvailableBytes: input.hw.ramBytes,
+          ramTotalBytes: input.hw.ramTotalBytes,
+        }),
+      },
       bw: bandwidthProfile(),
       cpuOnly: plan.computeMode === "cpu",
     });
@@ -257,7 +279,7 @@ export function planExactPath(input: ExactPathPlanInput): ExactPathPlan {
         placement.bytesByTier.ram > 0 &&
         !placement.fitless
       ) {
-        placementArgs.push("--no-mmap");
+        placementArgs.push(...mmapDisableLaunchArgs(input.binaryCaps));
       }
     }
     if (plan.computeMode !== "cpu") ngl = nLayers;

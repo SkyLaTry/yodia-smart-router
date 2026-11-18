@@ -193,10 +193,17 @@ Env:
   YSR_GPU_BW_GIBS YSR_RAM_BW_GIBS YSR_DISK_BW_GIBS   # roofline overrides
   YSR_FIXED_MS_PER_TOKEN    # calibrated per-token graph cost (see engine roofline)
   YSR_IDLE_UNLOAD_SEC=600   # 0 = never idle-unload (default 10 min)
+  YSR_SLOT_DISK_BUDGET_GB=8 # prune slots/.bin when over this (default 8)
+  YSR_SLOT_DISK_TARGET_GB=7 # after prune, stop at ≤ this (default 7)
   YSR_FLASH_ATTN=0 to disable (default on for GPU best loads)
   YSR_FORCE_YE=1 YSR_TEST_MODEL YSR_TEST_UNLOAD=1
   YSR_DISABLE_THINKING=1
   YSR_ONLINE_ENABLED=1 YSR_ONLINE_BASE_URL YSR_ONLINE_API_KEY YSR_ONLINE_MODEL
+  # OpenRouter Flint example:
+  #   YSR_ONLINE_BASE_URL=https://openrouter.ai/api/v1
+  #   YSR_ONLINE_MODEL=recursive/flint-v1.0:free
+  #   YSR_ONLINE_HTTP_REFERER / YSR_ONLINE_APP_TITLE (attribution)
+  YSR_FLINT_ALLOW_WEAK=1   # unsupported: load Flint GGUF without llama_model_flint
 `);
 }
 

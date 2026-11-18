@@ -32,6 +32,7 @@ export function enginePort(): number {
  * same way. Force TCP with YSR_ENGINE_TCP=1 (debug / legacy only).
  */
 export function engineUseUnixSocket(): boolean {
+  if (process.platform === "win32") return false;
   if (process.env.YSR_ENGINE_TCP === "1") return false;
   if (process.env.YSR_ENGINE_SOCK === "0") return false;
   return true;
@@ -78,9 +79,74 @@ export function ensureYsrDirs(): void {
   fs.mkdirSync(path.join(ysrHome(), "logs"), { recursive: true });
 }
 
+/**
+ * Harness tool-loop floor (keep in sync with `contextPlan.HARNESS_CTX_FLOOR`).
+ * Stale debug `YSR_CTX_CAP` below this pins ExactPath at 8k and fails Yodia EVO warm.
+ */
+const ROUTER_ENV_HARNESS_CTX_FLOOR = 65_536;
+
+/**
+ * Drop `YSR_CTX_CAP` when it is below the harness floor (common leftover from
+ * speed benches). Returns true when process.env and/or router.env were healed.
+ */
+export function healStaleYsrCtxCap(opts?: {
+  env?: NodeJS.ProcessEnv;
+  routerEnvPath?: string;
+  floor?: number;
+}): boolean {
+  const env = opts?.env ?? process.env;
+  const floor = opts?.floor ?? ROUTER_ENV_HARNESS_CTX_FLOOR;
+  let healed = false;
+  const raw = Number(env.YSR_CTX_CAP || 0);
+  if (Number.isFinite(raw) && raw > 0 && raw < floor) {
+    delete env.YSR_CTX_CAP;
+    healed = true;
+  }
+  const fp = opts?.routerEnvPath ?? path.join(ysrHome(), "router.env");
+  if (!fs.existsSync(fp)) return healed;
+  let text: string;
+  try {
+    text = fs.readFileSync(fp, "utf8");
+  } catch {
+    return healed;
+  }
+  const lines = text.split("\n");
+  let changed = false;
+  const next = lines.map((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) return line;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) return line;
+    const key = trimmed.slice(0, eq).trim();
+    if (key !== "YSR_CTX_CAP") return line;
+    let val = trimmed.slice(eq + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    const n = Number(val);
+    if (!(Number.isFinite(n) && n > 0 && n < floor)) return line;
+    changed = true;
+    return `# ${trimmed}  # healed: sub-harness-floor YSR_CTX_CAP breaks ExactPath ≥${floor}`;
+  });
+  if (changed) {
+    try {
+      fs.writeFileSync(fp, next.join("\n"), "utf8");
+      healed = true;
+    } catch {
+      /* best-effort */
+    }
+  }
+  return healed;
+}
+
 /** Load `~/.yodia-smart-router/router.env` (KEY=value) without overriding set env. */
 export function loadYsrRouterEnv(): void {
   const fp = path.join(ysrHome(), "router.env");
+  // Heal before applying so a leftover YSR_CTX_CAP=8192 never enters process.env.
+  healStaleYsrCtxCap({ routerEnvPath: fp });
   if (!fs.existsSync(fp)) return;
   for (const line of fs.readFileSync(fp, "utf8").split("\n")) {
     const trimmed = line.trim();
@@ -96,8 +162,16 @@ export function loadYsrRouterEnv(): void {
     ) {
       val = val.slice(1, -1);
     }
+    if (key === "YSR_CTX_CAP") {
+      const n = Number(val);
+      if (Number.isFinite(n) && n > 0 && n < ROUTER_ENV_HARNESS_CTX_FLOOR) {
+        continue;
+      }
+    }
     process.env[key] = val;
   }
+  // Shell-exported stale caps still win over router.env — drop those too.
+  healStaleYsrCtxCap({ routerEnvPath: fp });
 }
 
 export type LlamaAccel = "cuda" | "vulkan" | "cpu" | "unknown";
@@ -167,7 +241,7 @@ function accelScore(a: LlamaAccel, preferGpu: boolean): number {
   return 20; /* cpu last when GPU present */
 }
 
-function collectCandidates(): string[] {
+function collectCandidates(opts?: { forcePeerBackends?: boolean }): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   const add = (p: string | null | undefined) => {
@@ -177,16 +251,22 @@ function collectCandidates(): string[] {
     seen.add(abs);
     out.push(abs);
   };
+  const exe = process.platform === "win32" ? ".exe" : "";
+  const yeBinName = `ye-llama-server${exe}`;
+  const binName = `llama-server${exe}`;
+  const prismBinName = `prism-llama-server${exe}`;
 
   add((process.env.YSR_LLAMA_SERVER || "").trim() || null);
 
-  add(path.join(ysrHome(), "bin", "ye-llama-server"));
-  add(path.join(ysrHome(), "bin", "llama-server"));
+  add(path.join(ysrHome(), "bin", yeBinName));
+  add(path.join(ysrHome(), "bin", prismBinName));
+  add(path.join(ysrHome(), "bin", binName));
 
   const pathEnv = process.env.PATH || "";
   for (const dir of pathEnv.split(path.delimiter)) {
-    add(path.join(dir, "ye-llama-server"));
-    add(path.join(dir, "llama-server"));
+    add(path.join(dir, yeBinName));
+    add(path.join(dir, prismBinName));
+    add(path.join(dir, binName));
   }
 
   const home = os.homedir();
@@ -194,20 +274,23 @@ function collectCandidates(): string[] {
    * Other apps' inference binaries are a last-resort fallback, never a runtime
    * we integrate into. When our managed engine is installed we do not even
    * look at them — YSR_PEER_BACKEND=1 opts back in for debugging.
+   * forcePeerBackends: model needs (Flint / Jinja hex / Prism pack) that the
+   * managed binary cannot meet — scan LMS backends for a capable fork.
    */
-  const managedBin = path.join(ysrHome(), "bin", "llama-server");
+  const managedBin = path.join(ysrHome(), "bin", binName);
   /* When the managed symlink exists but is not runnable (common: points at LMS
    * CUDA12 while runnable-check used the empty link dir), still scan peers so
    * we do not fall through to Yodia Vulkan-only. */
   const managedOk =
     fs.existsSync(managedBin) && llamaBinaryRunnable(managedBin);
   const wantPeerBackends =
+    Boolean(opts?.forcePeerBackends) ||
     process.env.YSR_PEER_BACKEND === "1" ||
     (process.env.YSR_PEER_BACKEND !== "0" && !managedOk);
   const lmsRoot = path.join(home, ".lmstudio", "extensions", "backends");
   if (wantPeerBackends && fs.existsSync(lmsRoot)) {
     for (const name of fs.readdirSync(lmsRoot)) {
-      add(path.join(lmsRoot, name, "llama-server"));
+      add(path.join(lmsRoot, name, binName));
     }
   }
 
@@ -220,7 +303,7 @@ function collectCandidates(): string[] {
         "bin",
         "llamacpp",
         "vulkan",
-        "llama-server",
+        binName,
       ),
     );
   }
@@ -230,8 +313,8 @@ function collectCandidates(): string[] {
     path.join(ysrHome(), "bin"),
   ]) {
     if (!fs.existsSync(root)) continue;
-    walkFind(root, "ye-llama-server", out, seen, 4);
-    walkFind(root, "llama-server", out, seen, 4);
+    walkFind(root, yeBinName, out, seen, 4);
+    walkFind(root, binName, out, seen, 4);
   }
 
   return out;
@@ -245,65 +328,81 @@ function realBinaryPath(binPath: string): string {
   }
 }
 
+/**
+ * Build LD_LIBRARY_PATH for a candidate llama-server.
+ * Always prefer the binary's own directory first. Strip other llama.cpp /
+ * LM Studio backend dirs from the ambient path so a polluted shell
+ * (e.g. leftover CUDA LMS probe) cannot break Vulkan/managed ExactPath.
+ */
+export function llamaBinaryLibEnv(binPath: string): NodeJS.ProcessEnv {
+  const real = realBinaryPath(binPath);
+  const dirs: string[] = [path.dirname(real)];
+  if (path.dirname(binPath) !== path.dirname(real)) {
+    dirs.push(path.dirname(binPath));
+  }
+  const accel = probeLlamaBinaryAccel(real);
+  if (accel === "cuda" || /cuda/i.test(real) || /cuda/i.test(binPath)) {
+    try {
+      const home = os.homedir();
+      const vendorName = /cuda12/i.test(real)
+        ? "linux-llama-cuda12-vendor-v1"
+        : "linux-llama-cuda-vendor-v1";
+      const vendor = path.join(
+        home,
+        ".lmstudio",
+        "extensions",
+        "backends",
+        "vendor",
+        vendorName,
+      );
+      if (fs.existsSync(vendor)) dirs.push(vendor);
+      else if (/cuda12/i.test(real)) {
+        const v11 = path.join(
+          home,
+          ".lmstudio",
+          "extensions",
+          "backends",
+          "vendor",
+          "linux-llama-cuda-vendor-v1",
+        );
+        if (fs.existsSync(v11)) dirs.push(v11);
+      } else if (/cuda/i.test(real)) {
+        const v12 = path.join(
+          home,
+          ".lmstudio",
+          "extensions",
+          "backends",
+          "vendor",
+          "linux-llama-cuda12-vendor-v1",
+        );
+        if (fs.existsSync(v12)) dirs.push(v12);
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  const prev = (process.env.LD_LIBRARY_PATH || "")
+    .split(":")
+    .filter(
+      (p) =>
+        p &&
+        !/[/\\]llama\.cpp[^/\\]*[/\\]/i.test(p) &&
+        !/[/\\]lmstudio[/\\]extensions[/\\]backends[/\\]/i.test(p) &&
+        !dirs.includes(p),
+    );
+  return {
+    ...process.env,
+    LD_LIBRARY_PATH: [...dirs, ...prev].join(":"),
+  };
+}
+
 /** True if the binary can at least start (no missing .so). */
 export function llamaBinaryRunnable(binPath: string): boolean {
   /* Symlinks like ~/.yodia-smart-router/bin/llama-server → LMS cuda12 must
    * resolve realpath for vendor dir + LD_LIBRARY_PATH, or --version fails and
    * ranking falls through to Yodia's Vulkan install. */
   const real = realBinaryPath(binPath);
-  const accel = probeLlamaBinaryAccel(real);
-  const env =
-    accel === "cuda" || /cuda/i.test(real) || /cuda/i.test(binPath)
-      ? (() => {
-          try {
-            const home = os.homedir();
-            const vendorName = /cuda12/i.test(real)
-              ? "linux-llama-cuda12-vendor-v1"
-              : "linux-llama-cuda-vendor-v1";
-            const vendor = path.join(
-              home,
-              ".lmstudio",
-              "extensions",
-              "backends",
-              "vendor",
-              vendorName,
-            );
-            const dirs = [path.dirname(real)];
-            if (path.dirname(binPath) !== path.dirname(real)) {
-              dirs.push(path.dirname(binPath));
-            }
-            if (fs.existsSync(vendor)) dirs.push(vendor);
-            else if (/cuda12/i.test(real)) {
-              const v11 = path.join(
-                home,
-                ".lmstudio",
-                "extensions",
-                "backends",
-                "vendor",
-                "linux-llama-cuda-vendor-v1",
-              );
-              if (fs.existsSync(v11)) dirs.push(v11);
-            } else if (/cuda/i.test(real)) {
-              const v12 = path.join(
-                home,
-                ".lmstudio",
-                "extensions",
-                "backends",
-                "vendor",
-                "linux-llama-cuda12-vendor-v1",
-              );
-              if (fs.existsSync(v12)) dirs.push(v12);
-            }
-            const prev = process.env.LD_LIBRARY_PATH || "";
-            return {
-              ...process.env,
-              LD_LIBRARY_PATH: [...dirs, ...prev.split(":")].filter(Boolean).join(":"),
-            };
-          } catch {
-            return process.env;
-          }
-        })()
-      : process.env;
+  const env = llamaBinaryLibEnv(binPath);
 
   try {
     const r = spawnSync("ldd", [binPath], {
@@ -369,6 +468,8 @@ export function isManagedEngineBinary(binPath: string): boolean {
 export function rankLlamaBinaries(opts?: {
   preferGpu?: boolean;
   forceYe?: boolean;
+  /** Include LMS/peer backends even when managed llama-server is runnable. */
+  forcePeerBackends?: boolean;
 }): LlamaBinaryInfo[] {
   const preferGpu = opts?.preferGpu !== false;
   const forceYe = Boolean(opts?.forceYe || process.env.YSR_FORCE_YE === "1");
@@ -376,7 +477,9 @@ export function rankLlamaBinaries(opts?: {
     process.env.YSR_YE_ENABLE === "1" || process.env.GGML_YE_ESTIMATE === "1";
 
   const ranked: LlamaBinaryInfo[] = [];
-  for (const p of collectCandidates()) {
+  for (const p of collectCandidates({
+    forcePeerBackends: opts?.forcePeerBackends,
+  })) {
     if (!llamaBinaryRunnable(p)) continue;
     const real = realBinaryPath(p);
     const accel = probeLlamaBinaryAccel(real);

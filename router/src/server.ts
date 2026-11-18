@@ -1,11 +1,20 @@
 import http from "node:http";
-import { findCatalogModel, readCatalog } from "./catalog.js";
 import {
+  findCatalogModel,
+  readCatalog,
+  resolveCatalogModel,
+} from "./catalog.js";
+import {
+  discoverCatalogModels,
   discoverLocalModels,
   isExplicitCatalogRequest,
   resolveUpstream,
+  scanPeerModelStores,
 } from "./discover.js";
-import { resolveCatalogReasoning } from "./providerManifest.js";
+import {
+  resolveCatalogGlm47StyleTools,
+  resolveCatalogReasoning,
+} from "./providerManifest.js";
 import {
   adoptEngineIfRunning,
   getEngineHealthSnapshot,
@@ -53,10 +62,31 @@ import { listEngineProfiles, readEngineProfile } from "./engineProfile.js";
 import { pipelineGeometricAttention } from "./math/geometricAttention.js";
 import { DRAFT_PROFILES, resolveDraftModel } from "./draft.js";
 import { buildProviderManifest } from "./providerManifest.js";
-import { pickBest } from "./score.js";
-import type { OnlineProvider, RouterConfig } from "./types.js";
+import { pickAutoRoute, pickBest, scoreCandidates } from "./score.js";
+import {
+  classifyAutoIntent,
+  requestHasVisionParts,
+  requestWantsTools,
+} from "./autoIntent.js";
+import {
+  clearOnlineSessionTrust,
+  isOnlineSessionTrusted,
+  markOnlineSessionTrusted,
+} from "./onlineSessionTrust.js";
+import type { DiscoveredModel, OnlineProvider, RouterConfig } from "./types.js";
 import fs from "node:fs";
 import path from "node:path";
+
+function logAutoRoute(msg: string): void {
+  try {
+    fs.appendFileSync(
+      path.join(ysrHome(), "logs", "engine.log"),
+      `auto-route: ${msg}\n`,
+    );
+  } catch {
+    /* ignore */
+  }
+}
 
 
 function randFill(data: Float32Array, seed: number): void {
@@ -131,6 +161,66 @@ function promptChars(body: Record<string, unknown>): number {
     else if (Array.isArray(c)) n += JSON.stringify(c).length;
   }
   return n;
+}
+
+function requestHasVision(body: Record<string, unknown>): boolean {
+  return requestHasVisionParts(body);
+}
+
+async function forwardOnlineWithSessionTrust(
+  config: RouterConfig,
+  body: Record<string, unknown>,
+  res: http.ServerResponse,
+  routeHeaders: Record<string, string>,
+): Promise<boolean> {
+  const provider = onlineFromEnv();
+  if (!provider) {
+    res.writeHead(503, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({
+        error: {
+          message:
+            "Online provider not configured (YSR_ONLINE_BASE_URL / API_KEY / MODEL).",
+        },
+      }),
+    );
+    return false;
+  }
+
+  if (!isOnlineSessionTrusted()) {
+    const hitl = writeOnlineConfirmRequest(
+      config.hitlDir,
+      "Route this completion to an online API provider (ysr/auto)",
+      provider.id,
+      provider.model,
+    );
+    const reply = await waitHitlReply(config.hitlDir, hitl.id);
+    if (!reply.ok || !reply.accepted) {
+      recordOnline(false);
+      clearOnlineSessionTrust();
+      return false;
+    }
+    markOnlineSessionTrusted();
+  }
+
+  recordOnline(true);
+  const useProvider = provider;
+  const onlineRes = await forwardOnline({ provider: useProvider, body });
+  await pipeUpstreamResponse(
+    onlineRes,
+    res,
+    {
+      ...routeHeaders,
+      "x-ysr-route": `online/${useProvider.model}`,
+    },
+    { passthroughUpstreamHeaders: true },
+  );
+  return true;
+}
+
+function isNamespacedModelId(requested: string): boolean {
+  const t = requested.trim();
+  return /^(engine|local)\//i.test(t);
 }
 
 function onlineFromEnv(): OnlineProvider | null {
@@ -366,11 +456,40 @@ export function createRouterServer(config: RouterConfig): http.Server {
 
       if (req.method === "POST" && url.pathname === "/v1/ysr/engine/load") {
         const body = await readJsonBody(req);
-        const modelId = String(body.model_id || body.model || "").trim();
+        let modelId = String(body.model_id || body.model || "").trim();
         if (!modelId) {
           res.writeHead(400, { "content-type": "application/json" });
           res.end(JSON.stringify({ error: { message: "model_id required" } }));
           return;
+        }
+        if (modelId === "auto" || modelId === "ysr/auto") {
+          const pick = pickAutoRoute(discoverCatalogModels(), {
+            promptChars: 0,
+            wantsTools: false,
+            wantsVision: false,
+            qualityMode: config.qualityMode,
+            jobFloorCtx: config.jobFloorCtx,
+            intent: "general",
+            preferLocal: true,
+            onlineAllowed: false,
+          });
+          const picked =
+            pick?.kind === "local"
+              ? pick.candidate.model
+              : resolveUpstream(discoverCatalogModels(), modelId);
+          if (!picked) {
+            res.writeHead(404, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: {
+                  message:
+                    "No catalog model available to resolve ysr/auto (pull or import a GGUF first)",
+                },
+              }),
+            );
+            return;
+          }
+          modelId = picked.id;
         }
         const ctxRaw = Number(body.context_size ?? body.contextSize ?? 0);
         const contextSize =
@@ -445,34 +564,170 @@ export function createRouterServer(config: RouterConfig): http.Server {
         return;
       }
 
+      if (req.method === "GET" && url.pathname === "/v1/ysr/auto/preview") {
+        const q = (url.searchParams.get("q") || "").trim();
+        const body: Record<string, unknown> = {
+          messages: q ? [{ role: "user", content: q }] : [],
+          tools: url.searchParams.get("tools") === "1" ? [{}] : undefined,
+        };
+        const intent = classifyAutoIntent(body);
+        const models = discoverCatalogModels();
+        const onlineOk =
+          config.onlineEnabled && Boolean(onlineFromEnv());
+        const job = {
+          promptChars: q.length,
+          wantsTools: requestWantsTools(body),
+          wantsVision: false,
+          qualityMode: config.qualityMode,
+          jobFloorCtx: config.jobFloorCtx,
+          intent: intent.intent,
+          preferLocal: true,
+          onlineAllowed: onlineOk,
+        };
+        const ranked = scoreCandidates(models, job).slice(0, 8);
+        const pick = pickAutoRoute(models, job);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            intent,
+            online_allowed: onlineOk,
+            online_trusted: isOnlineSessionTrusted(),
+            pick:
+              pick?.kind === "local"
+                ? {
+                    kind: "local",
+                    id: pick.candidate.model.id,
+                    score: pick.candidate.score,
+                    reasons: pick.candidate.reasons,
+                  }
+                : pick,
+            ranked: ranked.map((c) => ({
+              id: c.model.id,
+              store: c.model.store,
+              score: c.score,
+              reasons: c.reasons,
+            })),
+          }),
+        );
+        return;
+      }
+
       if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
         const body = await readJsonBody(req);
-        const requested = String(body.model || "ysr/auto");
-        const models = await discoverLocalModels({
-          catalogOnly: isExplicitCatalogRequest(requested),
-        });
+        const requested = String(body.model || "ysr/auto").trim() || "ysr/auto";
+        const isAuto =
+          requested === "auto" || requested === "ysr/auto";
         const forceOnline =
           requested.startsWith("online/") ||
           String(body.ysr_route || "") === "online";
+        const catalogOnly = isExplicitCatalogRequest(requested);
+        let models = await discoverLocalModels({ catalogOnly });
 
-        let upstream = resolveUpstream(models, requested);
-        if (!upstream && !forceOnline) {
-          const best = pickBest(models, {
-            promptChars: promptChars(body),
-            wantsTools: Boolean(body.tools || body.tool_choice),
-            wantsVision: false,
-            qualityMode: config.qualityMode,
-            jobFloorCtx: config.jobFloorCtx,
-          });
-          upstream = best?.model || null;
+        const intentInfo = classifyAutoIntent(body);
+        const jobHints = {
+          promptChars: promptChars(body),
+          wantsTools: requestWantsTools(body),
+          wantsVision: requestHasVision(body),
+          qualityMode: config.qualityMode,
+          jobFloorCtx: config.jobFloorCtx,
+          intent: intentInfo.intent,
+          preferLocal: true,
+          onlineAllowed:
+            config.onlineEnabled && Boolean(onlineFromEnv()),
+        };
+
+        let upstream: DiscoveredModel | null = null;
+        let autoOnlineDenied = false;
+        let routeHeaders: Record<string, string> = {
+          "x-ysr-intent": intentInfo.intent,
+        };
+
+        if (isAuto && !forceOnline) {
+          const pick = pickAutoRoute(models, jobHints);
+          if (pick?.kind === "online") {
+            logAutoRoute(
+              `intent=${intentInfo.intent} → online score=${pick.score} (${pick.reasons.join(",")})`,
+            );
+            routeHeaders["x-ysr-route-reasons"] = pick.reasons.slice(0, 6).join(",");
+            const ok = await forwardOnlineWithSessionTrust(
+              config,
+              body,
+              res,
+              routeHeaders,
+            );
+            if (ok) return;
+            /* Denied / missing online — use best local (do not re-HITL online) */
+            autoOnlineDenied = true;
+            logAutoRoute("online denied or unavailable — falling back local");
+            const localFallback = pickBest(models, {
+              ...jobHints,
+              onlineAllowed: false,
+            });
+            if (localFallback) {
+              upstream = localFallback.model;
+              routeHeaders["x-ysr-route"] = `engine/${upstream.id}`;
+              routeHeaders["x-ysr-route-reasons"] = [
+                "online_denied_local_fallback",
+                ...localFallback.reasons.slice(0, 7),
+              ].join(",");
+              logAutoRoute(
+                `local fallback ${upstream.id} score=${localFallback.score}`,
+              );
+            }
+          } else if (pick?.kind === "local") {
+            upstream = pick.candidate.model;
+            routeHeaders["x-ysr-route"] = `engine/${upstream.id}`;
+            routeHeaders["x-ysr-route-reasons"] = pick.candidate.reasons
+              .slice(0, 8)
+              .join(",");
+            logAutoRoute(
+              `intent=${intentInfo.intent} → local ${upstream.id} score=${pick.candidate.score}`,
+            );
+          } else {
+            /* No pick — still try strongest local before any online escalation */
+            const localOnly = pickBest(models, {
+              ...jobHints,
+              onlineAllowed: false,
+            });
+            if (localOnly) {
+              upstream = localOnly.model;
+              routeHeaders["x-ysr-route"] = `engine/${upstream.id}`;
+              routeHeaders["x-ysr-route-reasons"] = localOnly.reasons
+                .slice(0, 8)
+                .join(",");
+            }
+          }
+        } else if (!forceOnline) {
+          upstream = resolveUpstream(models, requested);
+          if (!upstream && isNamespacedModelId(requested)) {
+            scanPeerModelStores({ force: true });
+            models = await discoverLocalModels({ catalogOnly: false });
+            upstream = resolveUpstream(models, requested);
+          }
+          if (!upstream && isNamespacedModelId(requested)) {
+            res.writeHead(404, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: {
+                  message: `Model not found: ${requested}`,
+                  type: "invalid_request_error",
+                  code: "model_not_found",
+                },
+              }),
+            );
+            return;
+          }
+          if (!upstream) {
+            const best = pickBest(models, jobHints);
+            upstream = best?.model || null;
+          }
         }
 
         if (upstream && !forceOnline) {
-          if (upstream.store === "engine") {
-            // Pass job floor so a healthy ≥65k resident is not torn down for a
-            // VRAM-max replan on every chat completion (65k→232k thrash).
+          const engineTurn = upstream.store === "engine";
+          if (engineTurn) {
             const st = await loadEngineModel(
-              upstream.localPath || upstream.id,
+              upstream.id || upstream.localPath || "",
               {
                 qualityMode: config.qualityMode,
                 ...(config.jobFloorCtx && config.jobFloorCtx > 0
@@ -501,7 +756,6 @@ export function createRouterServer(config: RouterConfig): http.Server {
             };
           }
           recordExactForward();
-          const engineTurn = upstream.store === "engine";
           if (engineTurn) beginEngineRequest();
           const ac = new AbortController();
           const onClientClose = () => {
@@ -513,17 +767,36 @@ export function createRouterServer(config: RouterConfig): http.Server {
           };
           req.on("close", onClientClose);
           try {
-            const catalogRow = findCatalogModel(upstream.id);
+            const catalogRow = engineTurn
+              ? findCatalogModel(upstream.id) ||
+                (upstream.localPath
+                  ? resolveCatalogModel(upstream.localPath)
+                  : null)
+              : null;
+            const glm47Style = catalogRow
+              ? resolveCatalogGlm47StyleTools(catalogRow)
+              : false;
             const upstreamRes = await forwardChatCompletions({
               upstream,
               body,
               apiKey: "local",
               signal: ac.signal,
+              exactPath: engineTurn,
               reasoning: catalogRow
                 ? resolveCatalogReasoning(catalogRow)
                 : false,
             });
-            await pipeUpstreamResponse(upstreamRes, res);
+            await pipeUpstreamResponse(
+              upstreamRes,
+              res,
+              {
+                ...routeHeaders,
+                "x-ysr-route":
+                  routeHeaders["x-ysr-route"] ||
+                  `${upstream.store}/${upstream.id}`,
+              },
+              { glm47Style },
+            );
           } finally {
             req.off("close", onClientClose);
             if (engineTurn) endEngineRequest();
@@ -531,59 +804,36 @@ export function createRouterServer(config: RouterConfig): http.Server {
           return;
         }
 
-        if (!config.onlineEnabled) {
+        if (autoOnlineDenied || !config.onlineEnabled) {
           res.writeHead(403, { "content-type": "application/json" });
           res.end(
             JSON.stringify({
               error: {
-                message:
-                  "No local model available and online routing is disabled. Pull a GGUF (models pull / pull-smoke) or set YSR_ONLINE_*.",
+                message: autoOnlineDenied
+                  ? "Online route denied and no local model available for ysr/auto fallback."
+                  : "No local model available and online routing is disabled. Pull a GGUF (models pull / pull-smoke) or set YSR_ONLINE_*.",
               },
             }),
           );
           return;
         }
 
-        const provider = onlineFromEnv();
-        if (!provider) {
-          res.writeHead(503, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              error: {
-                message:
-                  "Online provider not configured (YSR_ONLINE_BASE_URL / API_KEY / MODEL).",
-              },
-            }),
-          );
-          return;
-        }
-
-        const hitl = writeOnlineConfirmRequest(
-          config.hitlDir,
-          "Route this completion to an online API provider",
-          provider.id,
-          provider.model,
+        const ok = await forwardOnlineWithSessionTrust(
+          config,
+          body,
+          res,
+          routeHeaders,
         );
-        const reply = await waitHitlReply(config.hitlDir, hitl.id);
-        if (!reply.ok || !reply.accepted) {
-          recordOnline(false);
-          res.writeHead(403, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              error: {
-                message:
-                  reply.error ||
-                  "Online route denied or confirmation timed out",
-              },
-            }),
-          );
-          return;
-        }
-
-        recordOnline(true);
-        const useProvider = reply.provider || provider;
-        const onlineRes = await forwardOnline({ provider: useProvider, body });
-        await pipeUpstreamResponse(onlineRes, res);
+        if (ok) return;
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            error: {
+              message:
+                "Online route denied or confirmation timed out",
+            },
+          }),
+        );
         return;
       }
 

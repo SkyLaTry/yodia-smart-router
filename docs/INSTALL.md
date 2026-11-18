@@ -20,12 +20,14 @@ the harness home (EVO: `~/.evo/agent/models.json` + MCP).
 ## Run the router (required while using the provider)
 
 ```bash
-YSR_DISABLE_THINKING=1 npm run serve
+npm run serve
 # or: node dist/router/src/cli.js serve
+# Optional: YSR_DISABLE_THINKING=1 to force thinking off for all GGUFs
 ```
 
-Models **load on demand** into ExactPath; idle unload defaults to **3 minutes**
-(`YSR_IDLE_UNLOAD_SEC=180`, or `~/.yodia-smart-router/router.env`).
+Models **load on demand** into ExactPath (LMS-like: chat/`engine load` warms;
+no default tinyllama preload). Idle unload defaults to **10 minutes**
+(`YSR_IDLE_UNLOAD_SEC=600`, or `~/.yodia-smart-router/router.env`).
 
 ## EVO usage
 

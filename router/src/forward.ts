@@ -1,5 +1,6 @@
 import type { DiscoveredModel, OnlineProvider } from "./types.js";
 import { localAwareFetch, localAwareFetchStream } from "./localFetch.js";
+import { salvageGlm47StyleMessage } from "./glm47Salvage.js";
 
 /**
  * Align ExactPath thinking kwargs with LMS Jinja defaults.
@@ -51,12 +52,16 @@ export async function forwardChatCompletions(opts: {
   signal?: AbortSignal;
   /** From GGUF chat template (`resolveCatalogReasoning`) — never from filename brand. */
   reasoning?: boolean;
+  /** Apply ExactPath template kwargs (`enable_thinking`/`preserve_thinking`). Default true. */
+  exactPath?: boolean;
 }): Promise<Response> {
   const url = `${opts.upstream.baseUrl.replace(/\/$/, "")}/chat/completions`;
   const modelId =
     "id" in opts.upstream ? opts.upstream.id : String(opts.body.model || "");
   const payload: Record<string, unknown> = { ...opts.body, model: modelId };
-  applyExactPathThinkingKwargs(payload, { reasoning: opts.reasoning });
+  if (opts.exactPath !== false) {
+    applyExactPathThinkingKwargs(payload, { reasoning: opts.reasoning });
+  }
   const headers: Record<string, string> = {
     "content-type": "application/json",
     ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}),
@@ -94,6 +99,52 @@ export async function forwardChatCompletions(opts: {
   }
 }
 
+/** True when base URL hosts OpenRouter (attribution + header passthrough). */
+export function isOpenRouterBaseUrl(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === "openrouter.ai" || host.endsWith(".openrouter.ai");
+  } catch {
+    return /openrouter\.ai/i.test(baseUrl);
+  }
+}
+
+export function openRouterAttributionHeaders(): Record<string, string> {
+  const referer =
+    (process.env.YSR_ONLINE_HTTP_REFERER || "").trim() ||
+    "https://yodia.ai";
+  const title =
+    (process.env.YSR_ONLINE_APP_TITLE || "").trim() || "Yodia Smart Router";
+  return {
+    "HTTP-Referer": referer,
+    "X-OpenRouter-Title": title,
+    "X-Title": title,
+  };
+}
+
+/** Upstream headers safe to mirror on the YSR client response. */
+export function pickPassthroughUpstreamHeaders(
+  upstream: Headers,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  const keys = [
+    "x-generation-id",
+    "x-openrouter-cache-status",
+    "x-openrouter-cache-age",
+    "x-openrouter-cache-ttl",
+    "x-openrouter-cache-source-id",
+    "x-ratelimit-limit",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset",
+    "retry-after",
+  ];
+  for (const k of keys) {
+    const v = upstream.get(k);
+    if (v) out[k] = v;
+  }
+  return out;
+}
+
 export async function forwardOnline(opts: {
   provider: OnlineProvider;
   body: Record<string, unknown>;
@@ -115,6 +166,9 @@ export async function forwardOnline(opts: {
       ? { authorization: `Bearer ${opts.provider.apiKey}` }
       : {}),
   };
+  if (isOpenRouterBaseUrl(opts.provider.baseUrl)) {
+    Object.assign(headers, openRouterAttributionHeaders());
+  }
   const body = JSON.stringify(payload);
   const wantStream = Boolean(payload.stream);
   if (wantStream) {
@@ -134,9 +188,9 @@ export async function forwardOnline(opts: {
 }
 
 const ROLE_ONLY_RE =
-  /^<\|(?:assistant|user|system|im_start|im_end|end|endoftext)\|>$/i;
+  /^<\|(?:assistant|user|system|developer|observation|im_start|im_end|end|endoftext|begin_of_text)\|>$/i;
 const ROLE_TOKEN_RE =
-  /<\|(?:user|assistant|system|im_start|im_end|end|endoftext)\|>/gi;
+  /<\|(?:user|assistant|system|developer|observation|im_start|im_end|end|endoftext|begin_of_text)\|>/gi;
 
 /** Remove role markers only — preserves leading/trailing spaces (SSE deltas). */
 export function stripRoleTokens(text: string): string {
@@ -164,6 +218,11 @@ function visibleContent(
   return streaming ? stripRoleTokens(msg.content) : sanitizeRoleLeak(msg.content);
 }
 
+export type NormalizeOpts = {
+  /** Apply glm47/Flint XML salvage (ExactPath only when GGUF needs it). */
+  glm47Style?: boolean;
+};
+
 /**
  * Normalize OpenAI-compat responses from reasoning models so harnesses that
  * only read `message.content` still get usable text (architecture-agnostic).
@@ -171,7 +230,11 @@ function visibleContent(
 export function coalesceReasoningContent(
   msg: Record<string, unknown>,
   streaming = false,
+  opts?: NormalizeOpts,
 ): void {
+  if (opts?.glm47Style) {
+    salvageGlm47StyleMessage(msg, { streaming });
+  }
   const content = visibleContent(msg, streaming);
   const reasoning =
     (typeof msg.reasoning_content === "string" && msg.reasoning_content) ||
@@ -182,19 +245,25 @@ export function coalesceReasoningContent(
   }
   /* Streaming: keep reasoning_content separate so EVO/Hermes can emit
    * thinking_delta without also painting the same tokens as text_delta.
-   * Final (non-stream) messages still coalesce for content-only clients. */
-  if (!streaming && !content && reasoning) {
+   * Final (non-stream) messages still coalesce for content-only clients.
+   * Skip when tool_calls are present (OpenAI: empty content + tools). */
+  const hasToolCalls =
+    Array.isArray(msg.tool_calls) && (msg.tool_calls as unknown[]).length > 0;
+  if (!streaming && !content && reasoning && !hasToolCalls) {
     msg.content = reasoning;
   }
 }
 
-export function normalizeChatCompletionJson(raw: string): string {
+export function normalizeChatCompletionJson(
+  raw: string,
+  opts?: NormalizeOpts,
+): string {
   try {
     const body = JSON.parse(raw) as {
       choices?: Array<{ message?: Record<string, unknown>; delta?: Record<string, unknown> }>;
     };
     for (const ch of body.choices || []) {
-      if (ch.message) coalesceReasoningContent(ch.message);
+      if (ch.message) coalesceReasoningContent(ch.message, false, opts);
     }
     return JSON.stringify(body);
   } catch {
@@ -203,15 +272,18 @@ export function normalizeChatCompletionJson(raw: string): string {
 }
 
 /** Transform one SSE data payload line (after "data: "). */
-export function normalizeSseDataPayload(payload: string): string {
+export function normalizeSseDataPayload(
+  payload: string,
+  opts?: NormalizeOpts,
+): string {
   if (!payload || payload === "[DONE]") return payload;
   try {
     const obj = JSON.parse(payload) as {
       choices?: Array<{ delta?: Record<string, unknown>; message?: Record<string, unknown> }>;
     };
     for (const ch of obj.choices || []) {
-      if (ch.delta) coalesceReasoningContent(ch.delta, true);
-      if (ch.message) coalesceReasoningContent(ch.message);
+      if (ch.delta) coalesceReasoningContent(ch.delta, true, opts);
+      if (ch.message) coalesceReasoningContent(ch.message, false, opts);
     }
     return JSON.stringify(obj);
   } catch {
@@ -222,18 +294,32 @@ export function normalizeSseDataPayload(payload: string): string {
 export async function pipeUpstreamResponse(
   upstreamRes: Response,
   res: import("node:http").ServerResponse,
+  extraHeaders?: Record<string, string>,
+  opts?: NormalizeOpts & { passthroughUpstreamHeaders?: boolean },
 ): Promise<void> {
   const ct = upstreamRes.headers.get("content-type") || "application/json";
   const isSse = ct.includes("text/event-stream");
-  res.writeHead(upstreamRes.status, { "content-type": ct });
+  const pass =
+    opts?.passthroughUpstreamHeaders === true
+      ? pickPassthroughUpstreamHeaders(upstreamRes.headers)
+      : {};
+  res.writeHead(upstreamRes.status, {
+    "content-type": ct,
+    ...pass,
+    ...(extraHeaders || {}),
+  });
   if (!upstreamRes.body) {
     res.end();
     return;
   }
 
+  const normOpts: NormalizeOpts | undefined = opts?.glm47Style
+    ? { glm47Style: true }
+    : undefined;
+
   if (!isSse) {
     const buf = Buffer.from(await upstreamRes.arrayBuffer());
-    res.end(normalizeChatCompletionJson(buf.toString("utf8")));
+    res.end(normalizeChatCompletionJson(buf.toString("utf8"), normOpts));
     return;
   }
 
@@ -254,7 +340,7 @@ export async function pipeUpstreamResponse(
       for (const line of parts) {
         if (line.startsWith("data: ")) {
           const data = line.slice(6);
-          const norm = normalizeSseDataPayload(data.trim());
+          const norm = normalizeSseDataPayload(data.trim(), normOpts);
           res.write(`data: ${norm}\n`);
         } else {
           res.write(`${line}\n`);
@@ -264,7 +350,7 @@ export async function pipeUpstreamResponse(
     if (carry) {
       if (carry.startsWith("data: ")) {
         const data = carry.slice(6);
-        res.write(`data: ${normalizeSseDataPayload(data.trim())}\n`);
+        res.write(`data: ${normalizeSseDataPayload(data.trim(), normOpts)}\n`);
       } else res.write(carry);
     }
     res.end();

@@ -6,12 +6,19 @@
  * it — layer offload spills instead.
  */
 import type { HardwareSnapshot } from "./loadPlanner.js";
+import {
+  maxContextWithRamSpill,
+  MID_CTX_LADDER_TARGET,
+  usableHostRamForWeights,
+} from "./ramBudget.js";
 
 /** Same practical buckets as Yodia `steppedContextLoad.CONTEXT_BUCKETS`. */
 export const CONTEXT_BUCKETS = [
   4_096, 8_192, 16_384, 32_768, 65_536, 87_381, 109_227, 131_072, 174_763,
   218_453, 262_144, 524_288, 1_048_576,
 ] as const;
+
+export { MID_CTX_LADDER_TARGET, usableHostRamForWeights };
 
 /** Open ceiling when GGUF omits context_length — never invent a mid-tier like 131k. */
 export const OPEN_MODEL_CTX_MAX = CONTEXT_BUCKETS[CONTEXT_BUCKETS.length - 1]!;
@@ -204,6 +211,7 @@ export type BestContextPlan = {
   source:
     | "vram_budget"
     | "ram_budget"
+    | "ram_spill_budget"
     | "model_max"
     | "env_floor"
     | "power_floor";
@@ -237,7 +245,14 @@ export function planBestContext(opts: {
   growContext?: boolean;
 }): BestContextPlan {
   const modelMax = Math.max(2_048, resolveModelMaxCtx(opts.modelMaxCtx));
-  const envCap = Number(process.env.YSR_CTX_CAP || 0);
+  // Ignore stale bench YSR_CTX_CAP below harness floor when the GGUF can do ≥65k.
+  const envCapRaw = Number(process.env.YSR_CTX_CAP || 0);
+  const envCap =
+    Number.isFinite(envCapRaw) &&
+    envCapRaw > 0 &&
+    !(envCapRaw < HARNESS_CTX_FLOOR && modelMax >= HARNESS_CTX_FLOOR)
+      ? envCapRaw
+      : 0;
   const hardCap =
     envCap > 0
       ? Math.min(modelMax, envCap)
@@ -304,9 +319,67 @@ export function planBestContext(opts: {
     opts.hw.vramFreeBytes && opts.hw.vramFreeBytes > 0
       ? opts.hw.vramFreeBytes
       : Math.max(0, vramTotal - opts.weightBytes);
+  const vramUsable = Math.max(
+    0,
+    Math.min(vramFree, vramTotal) - VRAM_HEADROOM_BYTES - reserve - scratch,
+  );
+  const weightsFitGpu = opts.weightBytes <= vramUsable;
+
+  /* Oversized GGUF: spill cold weights to host RAM so KV can still hit the mid
+   * ladder (131k) when physics allows; neverBelow (65k) remains the floor. */
+  if (grow && !weightsFitGpu) {
+    const ramBudget = usableHostRamForWeights({
+      ramAvailableBytes: opts.hw.ramBytes,
+      ramTotalBytes: opts.hw.ramTotalBytes,
+    });
+    const spillCtx = maxContextWithRamSpill({
+      weightBytes: opts.weightBytes,
+      vramUsableBytes: vramUsable,
+      ramBudgetBytes: ramBudget,
+      bytesPerToken: bpt,
+      nParallel,
+      hardCap,
+      floor: neverBelow,
+      buckets: CONTEXT_BUCKETS,
+    });
+    const raw = spillCtx ?? neverBelow;
+    const snapped = snapContextBucket(raw, hardCap);
+    const preferMid = Math.min(hardCap, Math.max(neverBelow, MID_CTX_LADDER_TARGET));
+    /* Prefer at least mid-ladder when spill math allows it. */
+    const boosted =
+      snapped < preferMid &&
+      maxContextWithRamSpill({
+        weightBytes: opts.weightBytes,
+        vramUsableBytes: vramUsable,
+        ramBudgetBytes: ramBudget,
+        bytesPerToken: bpt,
+        nParallel,
+        hardCap,
+        floor: preferMid,
+        buckets: CONTEXT_BUCKETS,
+      }) != null
+        ? preferMid
+        : snapped;
+    /* Once mid-ladder is reachable, do not let fit-headroom drop below it. */
+    const headroomFloor =
+      boosted >= preferMid ? preferMid : neverBelow;
+    const ctx = applyCtxFitHeadroom(
+      Math.max(neverBelow, boosted),
+      headroomFloor,
+    );
+    return {
+      contextSize: ctx,
+      modelMax,
+      vramCap: Math.max(2_048, Math.floor(vramUsable / bpt / nParallel)),
+      harnessFloor: neverBelow,
+      source: "ram_spill_budget",
+      bytesPerToken: bpt,
+    };
+  }
+
   const afterWeights = Math.max(
     0,
-    Math.min(vramFree, vramTotal - opts.weightBytes),
+    Math.min(vramFree, vramTotal - Math.min(opts.weightBytes, vramTotal)),
   );
   const kvBudget = Math.max(
     0,

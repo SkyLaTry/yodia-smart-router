@@ -5,7 +5,11 @@ import type { DiscoveredModel } from "./types.js";
 import { engineBaseUrl } from "./paths.js";
 import { readGgufMeta } from "./gguf.js";
 import { resolveModelMaxCtx } from "./contextPlan.js";
-import { findPeerGgufByStem } from "./lmsImport.js";
+import {
+  findPeerGgufByStem,
+  findSiblingMmproj,
+  isMmprojGgufName,
+} from "./lmsImport.js";
 
 export type CatalogModel = {
   id: string;
@@ -19,7 +23,22 @@ export type CatalogModel = {
   role?: "target" | "draft";
   /** Optional multimodal projector (LMS vision models) */
   mmproj_path?: string;
+  /**
+   * True when `path` lives under YSR `models/` (owned cache).
+   * Peer LMS/Ollama/AppData registrations stay false/undefined until adopted.
+   */
+  owned?: boolean;
+  /** Original peer path after a successful adopt-into-owned-cache copy. */
+  peer_source_path?: string;
 };
+
+/** True when absolute path is under the YSR models directory. */
+export function isOwnedModelPath(p: string): boolean {
+  if (!p) return false;
+  const root = path.resolve(modelsDir());
+  const abs = path.resolve(p);
+  return abs === root || abs.startsWith(root + path.sep);
+}
 
 export type Catalog = { models: CatalogModel[] };
 
@@ -71,10 +90,15 @@ export function removeCatalogModel(id: string): boolean {
 export function normalizeCatalogId(id: string): string {
   let s = id.trim();
   if (!s) return "";
-  s = s.replace(/^local\//i, "");
-  if (/^engine\//i.test(s)) s = s.slice("engine/".length);
-  if (/^ysr:/i.test(s)) s = s.slice("ysr:".length);
-  return s.trim();
+  for (let i = 0; i < 8; i++) {
+    const prev = s;
+    s = s.replace(/^local\//i, "");
+    if (/^engine\//i.test(s)) s = s.slice("engine/".length);
+    if (/^ysr:/i.test(s)) s = s.slice("ysr:".length);
+    s = s.trim();
+    if (s === prev) break;
+  }
+  return s;
 }
 
 export function findCatalogModel(id: string): CatalogModel | null {
@@ -84,16 +108,67 @@ export function findCatalogModel(id: string): CatalogModel | null {
 }
 
 /**
+ * Drop catalog rows whose weights are gone and cannot be healed onto a live
+ * twin / peer stem. Also drops mmproj GGUFs wrongly registered as chat models.
+ * Called from listings so YSR never offers dead / projector-only rows.
+ */
+export function pruneMissingCatalogModels(): number {
+  const before = readCatalog().models.map((m) => m.id);
+  let removed = 0;
+  for (const id of before) {
+    const row = findCatalogModel(id);
+    if (!row) continue;
+    if (isMmprojGgufName(row.path) || isMmprojGgufName(row.id)) {
+      removeCatalogModel(id);
+      removed += 1;
+      continue;
+    }
+    if (row.path && fs.existsSync(row.path)) {
+      let next = row;
+      if (row.owned == null && isOwnedModelPath(row.path)) {
+        next = { ...next, owned: true };
+      }
+      /* Attach sibling projector as metadata — never as its own catalog row. */
+      if (!next.mmproj_path) {
+        const mm = findSiblingMmproj(next.path);
+        if (mm) next = { ...next, mmproj_path: mm };
+      }
+      if (next !== row) upsertCatalogModel(next);
+      continue;
+    }
+    const healed = resolveCatalogModel(id);
+    if (!healed || !fs.existsSync(healed.path)) removed += 1;
+  }
+  return removed;
+}
+
+/**
  * Resolve a catalog model to a path that exists on disk.
- * After a Yodia factory reset, AppData GGUFs disappear but catalog rows and
+ * After a Yodia factory reset, AppData GGUF rows disappear but catalog rows and
  * LMS/Ollama peer imports often remain — heal the primary id onto a live twin.
+ * When nothing live remains, the stale catalog row is removed (not offered).
  */
 export function resolveCatalogModel(id: string): CatalogModel | null {
   const want = normalizeCatalogId(id);
   if (!want) return null;
   const cat = readCatalog();
   const primary = cat.models.find((m) => m.id === want) || null;
-  if (primary && fs.existsSync(primary.path)) return primary;
+  if (primary && fs.existsSync(primary.path)) {
+    if (primary.owned == null && isOwnedModelPath(primary.path)) {
+      const marked = { ...primary, owned: true };
+      upsertCatalogModel(marked);
+      return marked;
+    }
+    return primary;
+  }
+
+  if (fs.existsSync(want)) {
+    const absWant = path.resolve(want);
+    const byPath = cat.models.find(
+      (m) => m.path && path.resolve(m.path) === absWant,
+    );
+    if (byPath) return byPath;
+  }
 
   const stem = want.replace(/-lms$/i, "").replace(/-ollama$/i, "");
   const liveTwins = cat.models.filter((m) => {
@@ -112,7 +187,10 @@ export function resolveCatalogModel(id: string): CatalogModel | null {
   if (!twin) {
     /* Last resort: scan LMS / AppData / YSR models for the same stem. */
     const peerPath = findPeerGgufByStem(stem);
-    if (!peerPath) return primary;
+    if (!peerPath) {
+      if (primary) removeCatalogModel(want);
+      return null;
+    }
     const st = fs.statSync(peerPath);
     const healed: CatalogModel = {
       id: want,
@@ -124,6 +202,8 @@ export function resolveCatalogModel(id: string): CatalogModel | null {
       role: primary?.role || "target",
       source_url: primary?.source_url || `file://${peerPath}`,
       mmproj_path: primary?.mmproj_path,
+      owned: isOwnedModelPath(peerPath),
+      peer_source_path: primary?.peer_source_path,
     };
     upsertCatalogModel(healed);
     return healed;
@@ -136,6 +216,7 @@ export function resolveCatalogModel(id: string): CatalogModel | null {
       bytes: twin.bytes ?? primary.bytes,
       context_length: twin.context_length ?? primary.context_length,
       mmproj_path: twin.mmproj_path ?? primary.mmproj_path,
+      owned: twin.owned ?? isOwnedModelPath(twin.path),
     };
     upsertCatalogModel(healed);
     return healed;
@@ -183,6 +264,7 @@ export function scanAndRegisterGgufs(): CatalogModel[] {
   const added: CatalogModel[] = [];
   for (const name of fs.readdirSync(dir)) {
     if (!name.toLowerCase().endsWith(".gguf")) continue;
+    if (isMmprojGgufName(name)) continue;
     const full = path.resolve(dir, name);
     if (known.has(full)) continue;
     const id = name.replace(/\.gguf$/i, "");
@@ -200,6 +282,7 @@ export function scanAndRegisterGgufs(): CatalogModel[] {
       bytes: st.size,
       installed_at: new Date().toISOString(),
       context_length,
+      owned: true,
     };
     upsertCatalogModel(row);
     added.push(row);
@@ -213,6 +296,7 @@ export function scanAndRegisterGgufs(): CatalogModel[] {
 
 export function catalogAsDiscovered(): DiscoveredModel[] {
   scanAndRegisterGgufs();
+  pruneMissingCatalogModels();
   const out: DiscoveredModel[] = [];
   for (const m of readCatalog().models) {
     const resolved = resolveCatalogModel(m.id);

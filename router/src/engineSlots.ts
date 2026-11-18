@@ -16,6 +16,89 @@ export type SlotOpResult = {
   message?: string;
 };
 
+/** Soft ceiling — prune only when total `.bin` size exceeds this (default 8 GiB). */
+export const SLOT_DISK_TRIGGER_BYTES = 8 * 1024 * 1024 * 1024;
+/**
+ * After a trigger, delete oldest bins until total is ≤ this (default 7 GiB).
+ * Leaves ~1 GiB headroom so the next save does not immediately re-trigger.
+ */
+export const SLOT_DISK_TARGET_BYTES = 7 * 1024 * 1024 * 1024;
+
+export function slotsDir(home = ysrHome()): string {
+  return path.join(home, "slots");
+}
+
+function envGiBBytes(name: string, fallback: number): number {
+  const raw = Number(process.env[name] || 0);
+  if (!Number.isFinite(raw) || raw <= 0) return fallback;
+  return Math.floor(raw * 1024 * 1024 * 1024);
+}
+
+/** Trigger / target bytes (env: `YSR_SLOT_DISK_BUDGET_GB` / `YSR_SLOT_DISK_TARGET_GB`). */
+export function slotDiskBudgetBytes(): {
+  trigger: number;
+  target: number;
+} {
+  const trigger = envGiBBytes("YSR_SLOT_DISK_BUDGET_GB", SLOT_DISK_TRIGGER_BYTES);
+  let target = envGiBBytes("YSR_SLOT_DISK_TARGET_GB", SLOT_DISK_TARGET_BYTES);
+  // Never target above trigger — keep at least 1 GiB headroom when both are set.
+  if (target >= trigger) {
+    target = Math.max(1, trigger - 1024 * 1024 * 1024);
+  }
+  return { trigger, target };
+}
+
+/**
+ * If `$YSR_HOME/slots` exceeds the trigger budget, delete oldest `.bin` files
+ * until total ≤ target (default 8 GiB → ≤7 GiB). No-op under the trigger.
+ */
+export function pruneSlotDiskBudget(
+  dir = slotsDir(),
+  budgets = slotDiskBudgetBytes(),
+): { removed: number; bytesFreed: number; totalAfter: number } {
+  const { trigger, target } = budgets;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return { removed: 0, bytesFreed: 0, totalAfter: 0 };
+  }
+
+  const files: { path: string; size: number; mtimeMs: number }[] = [];
+  let total = 0;
+  for (const ent of entries) {
+    if (!ent.isFile() || !ent.name.endsWith(".bin")) continue;
+    const fp = path.join(dir, ent.name);
+    try {
+      const st = fs.statSync(fp);
+      total += st.size;
+      files.push({ path: fp, size: st.size, mtimeMs: st.mtimeMs });
+    } catch {
+      /* skip unreadable */
+    }
+  }
+
+  if (total <= trigger) {
+    return { removed: 0, bytesFreed: 0, totalAfter: total };
+  }
+
+  files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  let removed = 0;
+  let bytesFreed = 0;
+  for (const file of files) {
+    if (total <= target) break;
+    try {
+      fs.unlinkSync(file.path);
+      total -= file.size;
+      bytesFreed += file.size;
+      removed += 1;
+    } catch {
+      /* keep going */
+    }
+  }
+  return { removed, bytesFreed, totalAfter: total };
+}
+
 function sanitizeToken(raw: string, max: number): string {
   let out = "";
   for (const ch of raw) {
@@ -105,8 +188,16 @@ export async function saveSessionSlot(
   fingerprint: string,
 ): Promise<SlotOpResult> {
   const filename = slotFilename(sessionId, fingerprint);
-  fs.mkdirSync(path.join(ysrHome(), "slots"), { recursive: true });
+  const dir = slotsDir();
+  fs.mkdirSync(dir, { recursive: true });
   const r = await postSlotAction("save", filename);
+  if (r.ok) {
+    try {
+      pruneSlotDiskBudget(dir);
+    } catch {
+      /* prune is best-effort — never fail the save */
+    }
+  }
   return { ...r, filename };
 }
 

@@ -201,16 +201,33 @@ export async function localAwareFetchStream(
     const child = spawn("curl", args, { stdio: ["ignore", "pipe", "pipe"] });
     const stream = Readable.toWeb(child.stdout!) as ReadableStream;
     let settled = false;
+    const onAbort = () => {
+      try {
+        child.kill();
+      } catch {
+        /* ignore */
+      }
+      if (!settled) {
+        settled = true;
+        reject(new Error("aborted"));
+      }
+    };
+    init?.signal?.addEventListener("abort", onAbort, { once: true });
     child.stderr?.on("data", () => {
       /* absorb */
     });
+    child.on("close", () => {
+      init?.signal?.removeEventListener("abort", onAbort);
+    });
     child.on("error", (e) => {
+      init?.signal?.removeEventListener("abort", onAbort);
       if (!settled) {
         settled = true;
         reject(e);
       }
     });
     // Assume 200 once stdout starts; curl status unknown for -N without -w.
+    settled = true;
     resolve(
       new Response(stream, {
         status: 200,

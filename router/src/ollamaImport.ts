@@ -170,6 +170,7 @@ export function importOllamaModels(opts?: {
       role: "target",
       source_url: `ollama://${m.id}`,
       mmproj_path: m.mmprojPath,
+      owned: false,
     };
     upsertCatalogModel(row);
     added.push(row);

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  computeEffectiveRequiredContext,
   inferLaunchFlagsFromArgv,
   restoreLaunchFlagsFromPersist,
 } from "./engineRuntime.js";
+import { shouldReloadEngineForContext } from "./contextPlan.js";
 import { planLoad } from "./loadPlanner.js";
 import {
   autoNgramHelps,
@@ -32,6 +34,42 @@ test("inferLaunchFlagsFromArgv reads -fa on and ngram", () => {
   assert.equal(r.flashAttn, true);
   assert.equal(r.speculative, true);
   assert.equal(r.draftModel, null);
+  assert.equal(r.modelPath, "/m/model.gguf");
+});
+
+test("computeEffectiveRequiredContext clamps to model max and env cap (prevents <65k reload thrash)", () => {
+  const eff32k = computeEffectiveRequiredContext({
+    requestedCtx: 65536,
+    modelMaxCtx: 32768,
+  });
+  assert.equal(eff32k, 32768);
+  assert.equal(shouldReloadEngineForContext(32768, eff32k), false);
+
+  // Sub-floor YSR_CTX_CAP on a ≥65k GGUF is a stale bench leftover — ignore.
+  const effStaleBench = computeEffectiveRequiredContext({
+    requestedCtx: 65536,
+    modelMaxCtx: 262144,
+    envCap: 8192,
+  });
+  assert.equal(effStaleBench, 65536);
+  assert.equal(shouldReloadEngineForContext(8192, effStaleBench), true);
+
+  // Explicit ≥floor env cap still clamps (audit / memory-bound hosts).
+  const effEnv = computeEffectiveRequiredContext({
+    requestedCtx: 131072,
+    modelMaxCtx: 262144,
+    envCap: 65536,
+  });
+  assert.equal(effEnv, 65536);
+  assert.equal(shouldReloadEngineForContext(65536, effEnv), false);
+
+  const effFull = computeEffectiveRequiredContext({
+    requestedCtx: 65536,
+    modelMaxCtx: 262144,
+  });
+  assert.equal(effFull, 65536);
+  assert.equal(shouldReloadEngineForContext(32768, effFull), true);
+  assert.equal(shouldReloadEngineForContext(65536, effFull), false);
 });
 
 test("inferLaunchFlagsFromArgv reads draft -md", () => {

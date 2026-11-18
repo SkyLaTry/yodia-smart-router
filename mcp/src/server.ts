@@ -14,6 +14,7 @@ import {
   unloadEngine,
 } from "../../router/src/engineLifecycle.js";
 import { syncHarness, type HarnessKind } from "../../router/src/harnessSync.js";
+import { localAwareFetch } from "../../router/src/localFetch.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -105,7 +106,10 @@ const TOOLS = [
     description: "On-demand load a catalog model into ExactPath (exclusive swap).",
     inputSchema: {
       type: "object",
-      properties: { model_id: { type: "string" } },
+      properties: {
+        model_id: { type: "string" },
+        context_size: { type: "number" },
+      },
       required: ["model_id"],
     },
   },
@@ -150,6 +154,28 @@ const TOOLS = [
   },
 ];
 
+async function tryServeControl(
+  endpoint: "/v1/ysr/engine/load" | "/v1/ysr/engine/unload",
+  payload: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<Record<string, unknown> | null> {
+  const port = Number(process.env.YSR_PORT || 18765);
+  try {
+    const res = await localAwareFetch(`http://127.0.0.1:${port}${endpoint}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      timeoutMs,
+    });
+    const text = await res.text();
+    const parsed = JSON.parse(text || "{}") as Record<string, unknown>;
+    if (res.ok || parsed.engine || parsed.error) return parsed;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function callTool(
   name: string,
   args: Record<string, unknown>,
@@ -188,23 +214,36 @@ async function callTool(
     const row = await pullModel({ url, id });
     return toolText(JSON.stringify({ ok: true, model: row }, null, 2));
   }
-  if (name === "engine_start") {
+  if (name === "engine_start" || name === "engine_load") {
     const modelId = String(args.model_id || "").trim();
     if (!modelId) {
       return toolText(JSON.stringify({ ok: false, error: "model_id required" }));
     }
-    const st = await loadEngineModel(modelId);
-    return toolText(JSON.stringify({ ok: st.running, engine: st }, null, 2));
-  }
-  if (name === "engine_load") {
-    const modelId = String(args.model_id || "").trim();
-    if (!modelId) {
-      return toolText(JSON.stringify({ ok: false, error: "model_id required" }));
+    const ctxRaw = Number(args.context_size ?? 0);
+    const contextSize =
+      Number.isFinite(ctxRaw) && ctxRaw > 0 ? Math.floor(ctxRaw) : undefined;
+    const viaServe = await tryServeControl(
+      "/v1/ysr/engine/load",
+      {
+        model_id: modelId,
+        ...(contextSize ? { context_size: contextSize } : {}),
+      },
+      300_000,
+    );
+    if (viaServe) {
+      return toolText(JSON.stringify(viaServe, null, 2));
     }
-    const st = await loadEngineModel(modelId);
+    const st = await loadEngineModel(
+      modelId,
+      contextSize ? { contextSize } : undefined,
+    );
     return toolText(JSON.stringify({ ok: st.running, engine: st }, null, 2));
   }
   if (name === "engine_stop") {
+    const viaServe = await tryServeControl("/v1/ysr/engine/unload", {}, 60_000);
+    if (viaServe) {
+      return toolText(JSON.stringify(viaServe));
+    }
     const st = await unloadEngine("manual");
     return toolText(JSON.stringify({ ok: true, engine: st }));
   }

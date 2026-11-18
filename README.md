@@ -8,8 +8,14 @@ Local-first OpenAI-compatible proxy that:
 1. Discovers models already on disk via LM Studio (on-disk GGUF import),
    optional live Ollama/LMS/llama.cpp HTTP peers, and the Yodia Engine cache.
    TurboQuant is an optional OpenAI-compat peer probe only (not an Engine backend).
-2. Scores and routes each job to the best local candidate (with optimal load plan)
-3. Escalates to online APIs only after a harness HITL tool confirm
+2. Scores and routes each job to the best local candidate (with optimal load plan).
+   **`ysr/auto`** classifies intent (roleplay / coding / vision / tools / general) and
+   picks per turn — local Engine preferred for chat/roleplay; coding-tagged GGUF
+   or optional `YSR_ONLINE_*` for coding/tools. First online hop needs HITL once
+   per serve session, then trusted. Clients must keep sending `ysr/auto` (not a
+   pinned `engine/*`) for smart auto to run.
+3. Escalates to online APIs only after a harness HITL tool confirm (session trust
+   skips repeats after Accept for auto-routed online)
 4. Hosts **Yodia Engine** — estimate-then-verify inference so oversize models can
    stream through GPU→RAM→SSD without silent quality loss (`verified` mode)
 
@@ -30,6 +36,20 @@ EstimatePath inside ggml is **opt-in** (`YSR_YE_ENABLE=1`) — see
 is the default production speedup.
 
 Point your harness provider `base_url` at `http://127.0.0.1:18765/v1`.
+
+### Prism PQ2 / Flint notes
+
+- **PQ2_0 / PTQ1_0** (Prism-private ggml 142/143 — e.g. Ternary-Bonsai peer LMS packs)
+  need a PrismML `llama-server`. Set `YSR_LLAMA_SERVER` to that binary (this host:
+  `~/.yodia-smart-router/bin/prism-llama-server`). Stock ExactPath / LMS backends refuse
+  the type; YSR fails fast instead of stepping context.
+- **Flint** + Jinja `\xHH` chat templates (LMS 0.4.28 / llama.cpp `#30928`/`#30929`):
+  YSR probes binary caps, **fails closed** without `llama_model_flint` (override
+  `YSR_FLINT_ALLOW_WEAK=1`), detects glm47-style XML tools, launches ExactPath
+  with `--jinja` (+ `--reasoning-format deepseek` when thinking markers exist),
+  and salvages leaked `<tool_call>` / think into OpenAI fields. OpenRouter:
+  `YSR_ONLINE_*` with `recursive/flint-v1.0:free` — see [CHANGELOG.md](./CHANGELOG.md)
+  and [docs/YODIA-SMART-ROUTER.md](../../docs/YODIA-SMART-ROUTER.md).
 
 ## Engine self-test (Bonsai + metrics)
 
