@@ -104,6 +104,10 @@ node dist/router/src/cli.js update           # git pull --ff-only + npm ci/build
 Only **origin-ahead** counts as an update (local commits ahead of origin do not).
 Ollama / LM Studio update themselves — Yodia never drives those.
 
+## Security
+
+See [SECURITY.md](SECURITY.md) for private vulnerability reporting.
+
 ## License
 
 **Apache-2.0** — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
