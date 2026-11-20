@@ -5,9 +5,9 @@ Yodia Smart Router is a **portable provider plugin**: OpenAI-compatible HTTP
 AI provider (`yodia_smart_router`) beside LM Studio / Ollama — see
 [DESKTOP-INTEGRATION.md](./DESKTOP-INTEGRATION.md).
 
-## One-shot install
+## One-shot install (harness plugin)
 
-From this repository root:
+From this repository root (Linux / macOS / Git Bash):
 
 ```bash
 ./install.sh --harness evo          # also: pi|prime|hermes|openclaw|opencode|claude
@@ -16,12 +16,32 @@ From this repository root:
 This builds the router and writes the provider + Engine catalog models into
 the harness home (EVO: `~/.evo/agent/models.json` + MCP).
 
+### Windows PATH install (standalone CMD)
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+# Optional harness sync:
+#   .\install.ps1 -Harness evo
+```
+
+Layout (Hermes-style):
+
+- Tree: `%LOCALAPPDATA%\yodia-smart-router\app`
+- Shims on User PATH: `%LOCALAPPDATA%\yodia-smart-router\bin\ysr.cmd` (+ `yodia-smart-router.cmd`)
+- Data home: `%USERPROFILE%\.yodia-smart-router`
+
+Open a new terminal, then `ysr serve` / `ysr update --check`.
+
+`package.json` also exposes npm bins `ysr` and `yodia-smart-router` after
+`npm link` / global install.
+
 ## Run the router (required while using the provider)
 
 ```bash
 npm install && npm run build
 npm run serve
 # or: node dist/router/src/cli.js serve
+# or (after install.ps1 / PATH shim): ysr serve
 # Optional: YSR_DISABLE_THINKING=1 to force thinking off for all GGUFs
 ```
 

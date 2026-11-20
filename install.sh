@@ -18,6 +18,10 @@ in the harness model picker. Then start the router:
 EVO example:
   ./install.sh --harness evo
   # In EVO: /model → yodia-smart-router → engine/Bonsai-27B-Q1_0
+
+Windows PATH install (CMD / PowerShell, no Git Bash required):
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\\install.ps1
+  # Shims: %LOCALAPPDATA%\\yodia-smart-router\\bin\\{ysr,yodia-smart-router}.cmd
 EOF
 }
 
