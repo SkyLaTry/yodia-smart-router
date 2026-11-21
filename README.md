@@ -7,7 +7,7 @@
 **Apache-2.0** — the engine half of the Yodia license split  
 (desktop is **AGPL-3.0-or-later**). Not the Yodia desktop app.
 
-[Quick start](#-quick-start) · [Desktop](#-yodia-desktop) · [Docs](#-docs) · [Update](#-standalone-update) · [License](#-license)
+[Quick start](#quick-start) · [Desktop](#yodia-desktop) · [Docs](#docs) · [Update](#standalone-update) · [License](#license)
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/SkyLaTry/yodia-smart-router?style=flat-square&label=release)](https://github.com/SkyLaTry/yodia-smart-router/releases/latest)
