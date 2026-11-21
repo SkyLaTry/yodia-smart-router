@@ -1,58 +1,72 @@
-# Yodia Smart Router + Yodia Engine
+<div align="center">
 
-**Apache-2.0** — engine half of the Yodia license split (desktop is AGPL). Install into Hermes, OpenClaw,
-OpenCode, Claude Code, Pi, Prime Agent, or **EVO-AGENT**.
+# Yodia Smart Router
 
-Local-first OpenAI-compatible proxy that:
+### Local-first OpenAI-compatible proxy + Yodia Engine
 
-1. Discovers models already on disk via LM Studio (on-disk GGUF import),
-   optional live Ollama/LMS/llama.cpp HTTP peers, and the Yodia Engine cache.
-   TurboQuant is an optional OpenAI-compat peer probe only (not an Engine backend).
-2. Scores and routes each job to the best local candidate (with optimal load plan).
-   **`ysr/auto`** classifies intent (roleplay / coding / vision / tools / general) and
-   picks per turn — local Engine preferred for chat/roleplay; coding-tagged GGUF
-   or optional `YSR_ONLINE_*` for coding/tools. First online hop needs HITL once
-   per serve session, then trusted. Clients must keep sending `ysr/auto` (not a
-   pinned `engine/*`) for smart auto to run.
-3. Escalates to online APIs only after a harness HITL tool confirm (session trust
-   skips repeats after Accept for auto-routed online)
-4. Hosts **Yodia Engine** — estimate-then-verify inference so oversize models can
-   stream through GPU→RAM→SSD without silent quality loss (`verified` mode)
+**Apache-2.0** — the engine half of the Yodia license split  
+(desktop is **AGPL-3.0-or-later**). Not the Yodia desktop app.
 
-## Quick start (no LM Studio / Ollama required)
+[Quick start](#-quick-start) · [Desktop](#-yodia-desktop) · [Docs](#-docs) · [Update](#-standalone-update) · [License](#-license)
+
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/SkyLaTry/yodia-smart-router?style=flat-square&label=release)](https://github.com/SkyLaTry/yodia-smart-router/releases/latest)
+
+</div>
+
+---
+
+## What it does
+
+YSR sits in front of your local (and optional online) models and:
+
+1. **Discovers** models on disk via LM Studio (GGUF import), optional live Ollama / LMS / llama.cpp peers, and the Yodia Engine cache  
+2. **Scores & routes** each job — `ysr/auto` classifies intent (roleplay / coding / vision / tools / general) and picks per turn  
+3. **Escalates online** only after a harness HITL confirm (session trust skips repeats after Accept)  
+4. **Hosts Yodia Engine** — estimate-then-verify inference so oversize models can stream GPU→RAM→SSD without silent quality loss (`verified` mode)
+
+Install into Hermes, OpenClaw, OpenCode, Claude Code, Pi, Prime Agent, or **EVO-AGENT** — or use it from **Yodia** Providers / onboarding.
+
+| Related | Role |
+|---------|------|
+| [Yodia](https://github.com/SkyLaTry/Yodia) | Desktop installers + auto-update |
+| [yodia-dev](https://github.com/SkyLaTry/yodia-dev) | Desktop contributor source |
+| [evo-agent](https://github.com/SkyLaTry/evo-agent) | Default Yodia harness (Apache-2.0) |
+
+---
+
+## Quick start
+
+No LM Studio / Ollama required for a smoke path:
 
 ```bash
 npm install && npm run build
 npm run serve                              # http://127.0.0.1:18765/v1
-node dist/router/src/cli.js models pull-smoke   # download TinyLlama into ~/.yodia-smart-router/models
+node dist/router/src/cli.js models pull-smoke   # TinyLlama → ~/.yodia-smart-router/models
 # or: node dist/router/src/cli.js models pull 'https://…/model.gguf'
-bash scripts/install-into-evo.sh
+bash scripts/install-into-evo.sh           # optional — wire into EVO
 ```
 
-Yodia Engine loads GGUFs via `ye-llama-server` (preferred) or stock `llama-server`
-ExactPath. Build the in-kernel binary with `./scripts/build-ye-llama.sh`.
-EstimatePath inside ggml is **opt-in** (`YSR_YE_ENABLE=1`) — see
-[engine/docs/ESTIMATE_HOOK.md](engine/docs/ESTIMATE_HOOK.md). Speculative `-md`
-is the default production speedup.
+Point your harness provider `base_url` at `http://127.0.0.1:18765/v1`.  
+Keep sending model id **`ysr/auto`** (not a pinned `engine/*`) for smart auto to run.
 
-Point your harness provider `base_url` at `http://127.0.0.1:18765/v1`.
+Yodia Engine loads GGUFs via `ye-llama-server` (preferred) or stock `llama-server` ExactPath. Build the in-kernel binary with `./scripts/build-ye-llama.sh`. EstimatePath inside ggml is **opt-in** (`YSR_YE_ENABLE=1`) — see [engine/docs/ESTIMATE_HOOK.md](engine/docs/ESTIMATE_HOOK.md). Speculative `-md` is the default production speedup.
+
+### Windows
+
+```powershell
+# After clone + npm ci / build — PATH shim helpers ship with the tree
+.\install.ps1
+```
+
+See Release notes / CI for the Windows PATH + `bin.ysr` layout.
 
 ### Prism PQ2 / Flint notes
 
-- **PQ2_0 / PTQ1_0** (Prism-private ggml 142/143 — e.g. Ternary-Bonsai peer LMS packs)
-  need a PrismML `llama-server`. Set `YSR_LLAMA_SERVER` to that binary (common local
-  path: `~/.yodia-smart-router/bin/prism-llama-server`). Stock ExactPath / LMS backends
-  refuse the type; YSR fails fast instead of stepping context.
-- **Flint** + Jinja `\xHH` chat templates (LMS 0.4.28 / llama.cpp `#30928`/`#30929`):
-  YSR probes binary caps, **fails closed** without `llama_model_flint` (override
-  `YSR_FLINT_ALLOW_WEAK=1`), detects glm47-style XML tools, launches ExactPath
-  with `--jinja` (+ `--reasoning-format deepseek` when thinking markers exist),
-  and salvages leaked `<tool_call>` / think into OpenAI fields. Online OpenRouter:
-  `YSR_ONLINE_*` with `recursive/flint-v1.0:free` — see [CHANGELOG.md](./CHANGELOG.md)
-  and [docs/DESKTOP-INTEGRATION.md](./docs/DESKTOP-INTEGRATION.md).
+- **PQ2_0 / PTQ1_0** (Prism-private ggml) need a PrismML `llama-server` — set `YSR_LLAMA_SERVER` (common: `~/.yodia-smart-router/bin/prism-llama-server`). Stock ExactPath refuses the type.
+- **Flint** + Jinja `\xHH` chat templates: YSR probes caps, fails closed without `llama_model_flint` (override `YSR_FLINT_ALLOW_WEAK=1`), and salvages leaked `<tool_call>` / think into OpenAI fields. Details: [CHANGELOG.md](./CHANGELOG.md) · [docs/DESKTOP-INTEGRATION.md](./docs/DESKTOP-INTEGRATION.md).
 
-  vLLM’s `--tool-call-parser glm47` / `--reasoning-parser glm47` map to that
-  ExactPath stack (llama-server has no `glm47` CLI value).
+---
 
 ## Engine self-test
 
@@ -61,48 +75,60 @@ npm run test:engine
 # or: node dist/router/src/cli.js engine test <catalog-id>
 ```
 
-Starts ExactPath, prefetches, warms first token, chats, then prints tok/s,
-context, GPU/RAM layer offload, VRAM delta, speculative draft, and peer health.
+Starts ExactPath, prefetches, warms first token, chats, then prints tok/s, context, GPU/RAM layer offload, VRAM delta, speculative draft, and peer health.  
 Full JSON: `~/.yodia-smart-router/benches/engine-self-test.json`.
 
-## Docs
+---
 
-- [INSTALL.md](docs/INSTALL.md) — harness install matrix
-- [DESKTOP-INTEGRATION.md](docs/DESKTOP-INTEGRATION.md) — Yodia desktop clone / Update / engine Release
-- [ENGINE-THESIS.md](docs/ENGINE-THESIS.md) — estimate / verify / exact quality law
-- [ENGINE-RESEARCH.md](docs/ENGINE-RESEARCH.md) — competitive landscape
-- [ENGINE-ROADMAP.md](docs/ENGINE-ROADMAP.md) — milestones
-- [ARCHITECTURE.md](docs/ARCHITECTURE.md) — system layout
+## Yodia desktop
 
-## Yodia desktop install
-
-Set in Yodia’s `.env` (agents cannot edit it):
+In Yodia’s `.env` (agents cannot edit it):
 
 ```bash
 VITE_YODIA_SMART_ROUTER_REPO=SkyLaTry/yodia-smart-router
-# Optional after engine Release assets exist:
+# Optional — after engine Release assets exist on this repo:
 # VITE_YODIA_SMART_ROUTER_ENGINE_RELEASE=https://github.com/SkyLaTry/yodia-smart-router/releases/latest/download
 ```
 
-Leave `ENGINE_RELEASE` **unset** to reuse Yodia’s managed `llama-server`. When set,
-Yodia prefers downloaded `ysr-engine-{os}-{arch}-{accel}.tar.gz` (+ `.sha256`) and
-falls back to managed binaries if the download fails.
+Leave `ENGINE_RELEASE` **unset** to reuse Yodia’s managed `llama-server`. When set, Yodia prefers downloaded `ysr-engine-{os}-{arch}-{accel}.tar.gz` (+ `.sha256`) and falls back to managed binaries if the download fails.
 
-Yodia Providers / onboarding show **Update** when a managed tree is behind
-staging or `origin` (IPC `yodia_smart_router_check_update` / `_update`).
-Details: [docs/DESKTOP-INTEGRATION.md](docs/DESKTOP-INTEGRATION.md).
+**Engine Release assets** (current: **`v0.1.1`**):
+
+| OS | Artifacts |
+|----|-----------|
+| Linux | `ysr-engine-linux-x64-{cpu,vulkan}.tar.gz` (+ `.sha256`) |
+| Windows | `ysr-engine-win-x64-{cpu,vulkan,cuda}.tar.gz` (+ `.sha256`) |
+
+Yodia Providers / onboarding show **Update** when a managed tree is behind staging or `origin`.  
+Details: [docs/DESKTOP-INTEGRATION.md](./docs/DESKTOP-INTEGRATION.md).
+
+Consumers who only want the companion: install **[Yodia](https://github.com/SkyLaTry/Yodia/releases/latest)** — YSR is optional infrastructure.
+
+---
 
 ## Standalone update
 
-From a git clone of this repo (after `npm run build`):
+From a git clone (after `npm run build`):
 
 ```bash
 node dist/router/src/cli.js update --check   # exit 2 if origin is ahead
 node dist/router/src/cli.js update           # git pull --ff-only + npm ci/build
 ```
 
-Only **origin-ahead** counts as an update (local commits ahead of origin do not).
-Ollama / LM Studio update themselves — Yodia never drives those.
+Only **origin-ahead** counts as an update. Ollama / LM Studio update themselves — Yodia never drives those.
+
+---
+
+## Docs
+
+| Doc | Purpose |
+|-----|---------|
+| [INSTALL.md](docs/INSTALL.md) | Harness install matrix |
+| [DESKTOP-INTEGRATION.md](docs/DESKTOP-INTEGRATION.md) | Yodia clone / Update / engine Release |
+| [ENGINE-THESIS.md](docs/ENGINE-THESIS.md) | Estimate / verify / exact quality law |
+| [ENGINE-RESEARCH.md](docs/ENGINE-RESEARCH.md) | Competitive landscape |
+| [ENGINE-ROADMAP.md](docs/ENGINE-ROADMAP.md) | Milestones |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | System layout |
 
 ## Security
 
@@ -110,8 +136,17 @@ See [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
 ## License
 
-**Apache-2.0** — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
+**Apache-2.0** — [LICENSE](LICENSE) · [NOTICE.md](NOTICE.md)
 
-Engine half of the Yodia license split (desktop is **AGPL-3.0-or-later**).
-llama.cpp / ExactPath baselines remain MIT when vendored under
-`engine/third_party/` — see NOTICE.
+Engine half of the Yodia license split (desktop is **AGPL-3.0-or-later**).  
+llama.cpp / ExactPath baselines remain MIT when vendored under `engine/third_party/` — see NOTICE.
+
+---
+
+<div align="center">
+
+**Yodia Smart Router** · Apache-2.0 · Optional local engine for [Yodia](https://github.com/SkyLaTry/Yodia)
+
+[Releases](https://github.com/SkyLaTry/yodia-smart-router/releases/latest) · [Desktop integration](docs/DESKTOP-INTEGRATION.md) · [Security](SECURITY.md)
+
+</div>
