@@ -27,6 +27,17 @@ URL is configured (see below).
 
 Only **origin-ahead** counts as an update for the standalone CLI.
 
+## Context contract with Yodia
+
+| Floor | Meaning |
+|-------|---------|
+| **65 536** (`HARNESS_CTX_FLOOR`) | Agent preference — ExactPath aims here first |
+| **8 192** (`PHYSICAL_CTX_FLOOR`) | Absolute viable floor after health/OOM step-down |
+
+- Live ExactPath ≥8 192 is **viable**. Yodia soft-accepts settled host-max below 65k (e.g. ~49k) with a sticky notice + **Try higher** (force-reload latch).
+- Env: `YSR_CTX_STEP_DOWN` / `YSR_CTX_STEP_DOWN_MAX` (default **12**) / `YSR_HEALTH_HUNG_MS` / `YSR_ENSURE_WALL_MS` (default **300s**).
+- Stale bench `YSR_CTX_CAP` &lt;65 536 is healed/ignored when the GGUF can do ≥65k (`heal_router_env_stale_ctx_cap`).
+
 ## Optional engine Release assets
 
 Set in Yodia’s `.env` (not in this repo):

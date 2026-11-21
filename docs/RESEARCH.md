@@ -14,7 +14,7 @@ An Estimate→Verify→Exact stack plus a GPU→RAM→DISK hierarchy can serve G
 | DecDEC Residual ExactPath | \(y = Q_b(W)x + R_{\mathcal{S}}x_{\mathcal{S}}\); Top‑K \(|x|\) fetches residual cols | `engine/include/yodia_engine/decdec.h`, `engine/src/math/residual/decdec.c`, `router/src/math/decdec.ts` |
 | CountSketch / rangefinder EstimatePath | Amortized sketch gate in ggml-cpu hook | `engine/src/runtime/ye_hook.c` |
 | Byte-accurate hierarchy | Pack layers by bytes: GPU→RAM→DISK; never refuse for size alone | `engine/src/math/hierarchy/hierarchy_stub.c`, `router/src/hierarchyPlan.ts` |
-| Context lock | Yodia ≥65 536 ctx; modes never shrink ctx to fit layers | `router/src/contextPlan.ts`, `router/src/offloadPlan.ts` |
+| Context preference | Prefer ≥65 536; modes don’t shrink the *plan*; health/OOM ladder may settle ≥8 192 (`PHYSICAL_CTX_FLOOR`) | `router/src/contextPlan.ts`, `router/src/offloadPlan.ts`, `engineRuntime.ts` |
 | Speculative token Verify | Same-arch draft / ngram; Exact target distribution | `router/src/engineLaunch.ts` |
 | Read-amplification placement | Rank tensors by the fraction a token reads; fill VRAM in that order | `router/src/tensorCensus.ts`, `router/src/placement.ts` |
 

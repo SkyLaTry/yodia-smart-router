@@ -17,3 +17,4 @@
 - ExactPath load resolves llama-server **per GGUF needs** before launch; peer LMS backends can be scanned when managed binary cannot meet hard needs (`YSR_FORCE_LLAMA_SERVER=1` keeps the env pin).
 - README / INSTALL point at in-repo docs only (no broken monorepo `../../docs/…` links).
 - `package.json` `license` field set to `Apache-2.0` (still `"private": true` — GitHub source, not npm publish).
+- **Soft-accept context ladder:** denser buckets below 65k; health/OOM step-down lands at `PHYSICAL_CTX_FLOOR` **8192** (not a hard 65k lock). Defaults `YSR_CTX_STEP_DOWN_MAX` **2→12**, `YSR_ENSURE_WALL_MS` **180→300s**. KV OOM log slices are not treated as fatal weight rejects so step-down can run. Yodia soft-accepts settled host-max with Try higher.

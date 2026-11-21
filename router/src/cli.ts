@@ -188,8 +188,13 @@ Env:
   YSR_PORT YSR_ENGINE_PORT YSR_HOME YSR_LLAMA_SERVER YSR_ENGINE_CACHE
   YSR_QUALITY_MODE YSR_JOB_FLOOR_CTX YSR_DRAFT_GGUF YSR_DRAFT_MODEL_ID
   YSR_PREFETCH YSR_PREFETCH_BYTES YSR_REPROFILE=1 YSR_WARMUP=0
-  YSR_ENGINE_CTX=power|max|min  # power/max=VRAM-fit ctx (default); min=65k floor
-  YSR_CTX_CAP YSR_BYTES_PER_TOKEN   # KV bytes/token; default is exact from GGUF
+  YSR_ENGINE_CTX=power|max|min  # power/max=VRAM-fit (default); min=65k agent preference
+  YSR_JOB_FLOOR_CTX=65536       # harness job floor (clamped to GGUF max)
+  YSR_CTX_CAP                   # optional hard cap; stale <65k healed when GGUF ≥65k
+  YSR_CTX_STEP_DOWN=0           # disable health/OOM step-down (default on)
+  YSR_CTX_STEP_DOWN_MAX=12      # dense ladder rungs toward PHYSICAL_CTX_FLOOR 8192
+  YSR_HEALTH_HUNG_MS=25000 YSR_ENSURE_WALL_MS=300000
+  YSR_BYTES_PER_TOKEN           # KV bytes/token; default is exact from GGUF
   YSR_GPU_BW_GIBS YSR_RAM_BW_GIBS YSR_DISK_BW_GIBS   # roofline overrides
   YSR_FIXED_MS_PER_TOKEN    # calibrated per-token graph cost (see engine roofline)
   YSR_IDLE_UNLOAD_SEC=600   # 0 = never idle-unload (default 10 min)

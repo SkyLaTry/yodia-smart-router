@@ -66,6 +66,14 @@ See Release notes / CI for the Windows PATH + `bin.ysr` layout.
 - **PQ2_0 / PTQ1_0** (Prism-private ggml) need a PrismML `llama-server` — set `YSR_LLAMA_SERVER` (common: `~/.yodia-smart-router/bin/prism-llama-server`). Stock ExactPath refuses the type.
 - **Flint** + Jinja `\xHH` chat templates: YSR probes caps, fails closed without `llama_model_flint` (override `YSR_FLINT_ALLOW_WEAK=1`), and salvages leaked `<tool_call>` / think into OpenAI fields. Details: [CHANGELOG.md](./CHANGELOG.md) · [docs/DESKTOP-INTEGRATION.md](./docs/DESKTOP-INTEGRATION.md).
 
+### Context / ExactPath load
+
+- Prefer the agent floor **`HARNESS_CTX_FLOOR` = 65 536** when the GGUF and host can health it.
+- On health hang or KV OOM, ExactPath steps down a **dense ladder** (61k→57k→53k→49k→…→**`PHYSICAL_CTX_FLOOR` = 8 192**).
+- Defaults: `YSR_CTX_STEP_DOWN_MAX=12`, `YSR_ENSURE_WALL_MS=300000`, `YSR_HEALTH_HUNG_MS=25000`. Disable with `YSR_CTX_STEP_DOWN=0`.
+- **Yodia** soft-accepts a settled host-max ≥8 192 below 65k (sticky notice + **Try higher**), instead of thrashing upgrade reloads.
+- Stale bench `YSR_CTX_CAP` &lt;65 536 is healed/ignored when the GGUF can do ≥65k.
+
 ---
 
 ## Engine self-test

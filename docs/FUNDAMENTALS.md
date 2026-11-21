@@ -7,7 +7,7 @@ to any GGUF architecture.
 | Goal | Status | Notes |
 |------|--------|-------|
 | ExactPath via llama-server (CUDA/Vulkan/CPU) | **Done** | Model-agnostic load planner + speed knobs |
-| **Yodia context lock** (≥65 536, never mode-shrunk) | **Done** | `planBestContext` → then pack `-ngl` under fixed KV |
+| **Yodia context preference** (≥65 536 plan; health/OOM may settle ≥8 192) | **Done** | `planBestContext` → pack `-ngl`; dense step-down to `PHYSICAL_CTX_FLOOR` |
 | CPU / GPU compute modes | **Done** | `YSR_COMPUTE_MODE=cpu\|gpu\|auto` — same locked ctx |
 | Auto q4 KV when layer spill | **Done** | Reclaim full `-ngl` at locked ctx (`YSR_AUTO_KV_QUANT=0` to disable) |
 | Fitless hierarchy + prefetch | **Partial** | Prefetch + telemetry; paging stub |
@@ -28,7 +28,7 @@ Never market “no quality loss” for `turbo_research`.
 
 ## Context law (always)
 
-1. Context = Yodia production path (`planBestContext`): ≥65 536 when the model allows. Power/max grow to the largest VRAM-fit bucket after full GPU weights + headroom + scratch, then spare **10% of the unused window** (planned − floor; `YSR_CTX_FIT_HEADROOM_RATIO`, absolute `YSR_CTX_FIT_HEADROOM_TOKENS` override, 0 disables). `YSR_ENGINE_CTX=min` locks the floor.
+1. Context = Yodia production path (`planBestContext`): prefer ≥65 536 when the model allows. Power/max grow to the largest VRAM-fit bucket after full GPU weights + headroom + scratch, then spare **10% of the unused window** (planned − floor; `YSR_CTX_FIT_HEADROOM_RATIO`, absolute `YSR_CTX_FIT_HEADROOM_TOKENS` override, 0 disables). `YSR_ENGINE_CTX=min` locks the agent preference. Health hang / KV OOM may step down to `PHYSICAL_CTX_FLOOR` **8192**; Yodia soft-accepts settled host-max.
 2. **Modes never shrink context** to fit layers — spill layers to CPU/RAM (`-ngl`).
 3. CPU and GPU share the same locked context size.
 

@@ -77,3 +77,18 @@ export YSR_ONLINE_MODEL=recursive/flint-v1.0:free
 - Node.js ≥ 20
 - `llama-server` on PATH / `YSR_LLAMA_SERVER` / LM Studio backends on disk
 - At least one GGUF (`models import-lms`, `models import`, or `models pull`)
+
+## Context / ExactPath env
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `YSR_ENGINE_CTX` | `power` | `power`/`max` = VRAM-fit; `min` = 65k agent preference |
+| `YSR_JOB_FLOOR_CTX` | `65536` | Job/harness floor (clamped to GGUF max) |
+| `YSR_CTX_CAP` | unset | Optional hard cap; stale &lt;65k healed when GGUF ≥65k |
+| `YSR_CTX_STEP_DOWN` | on | Set `0` to disable health/OOM step-down |
+| `YSR_CTX_STEP_DOWN_MAX` | `12` | Dense ladder rungs toward physical floor **8192** |
+| `YSR_HEALTH_HUNG_MS` | `25000` | Mute `/health` → kill attempt |
+| `YSR_ENSURE_WALL_MS` | `300000` | Total ensure wall clock |
+
+Yodia soft-accepts settled host-max ≥8192 below 65k — see [DESKTOP-INTEGRATION.md](./DESKTOP-INTEGRATION.md).
+

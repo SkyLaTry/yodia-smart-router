@@ -1,9 +1,17 @@
 {
   "name": "yodia-smart-router",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Yodia Smart Router + Yodia Engine — local-first OpenAI-compat proxy for agent harnesses",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SkyLaTry/yodia-smart-router.git"
+  },
+  "bugs": {
+    "url": "https://github.com/SkyLaTry/yodia-smart-router/issues"
+  },
+  "homepage": "https://github.com/SkyLaTry/yodia-smart-router#readme",
   "bin": {
     "yodia-smart-router": "./dist/router/src/cli.js",
     "ysr": "./dist/router/src/cli.js",
