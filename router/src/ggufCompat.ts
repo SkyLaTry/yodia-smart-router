@@ -158,6 +158,15 @@ export function fatalEngineLoadErrorFromLog(logTail: string): string | null {
     /failed to load model/i.test(slice) &&
     /exiting due to model loading error/i.test(slice)
   ) {
+    // OOM / KV allocate failures are context-size issues — allow health
+    // step-down below the agent floor. Keep true weight/binary rejects fatal.
+    if (
+      /out of memory|\boom\b|failed to allocate|cuda.*(oom|error)|insufficient memory|KV cache|ggml_backend.*alloc|unable to allocate/i.test(
+        slice,
+      )
+    ) {
+      return null;
+    }
     return (
       "llama-server exited while loading the GGUF (see engine.log). " +
       "Not a context-size issue — fix the weights or binary, then retry."

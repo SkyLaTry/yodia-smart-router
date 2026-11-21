@@ -67,6 +67,7 @@ import { describePlacement } from "./placement.js";
 import {
   buildContextStepDownLadder,
   HARNESS_CTX_FLOOR,
+  PHYSICAL_CTX_FLOOR,
   shouldReloadEngineForContext,
 } from "./contextPlan.js";
 import { findSiblingMmproj } from "./lmsImport.js";
@@ -1627,24 +1628,24 @@ export async function ensureEngineModel(
     const ensureStarted =
       opts?._ensureStartedAt ?? Date.now();
     const stepCount = (opts?._stepDownCount ?? 0) + 1;
+    // Dense ladder below the agent preference (65k) needs more than 2 rungs
+    // (e.g. 65k→61k→57k→53k→49k). Wall clock still caps total ensure time.
     const maxSteps = Math.max(
       1,
-      Number(process.env.YSR_CTX_STEP_DOWN_MAX || 2),
+      Number(process.env.YSR_CTX_STEP_DOWN_MAX || 12),
     );
     const wallMs = Math.max(
       60_000,
-      Number(process.env.YSR_ENSURE_WALL_MS || 180_000),
+      Number(process.env.YSR_ENSURE_WALL_MS || 300_000),
     );
     const wallExceeded = Date.now() - ensureStarted >= wallMs;
-    const floor = Math.min(
-      jobFloor > 0 ? jobFloor : HARNESS_CTX_FLOOR,
-      HARNESS_CTX_FLOOR,
-    );
+    // Physical floor (8k) — not the 65k agent preference — so hosts that only
+    // health ~49k can still land a viable window.
     const ladder =
       opts?._ladder ??
       (process.env.YSR_CTX_STEP_DOWN === "0"
         ? [exact.contextSize]
-        : buildContextStepDownLadder(exact.contextSize, floor));
+        : buildContextStepDownLadder(exact.contextSize, PHYSICAL_CTX_FLOOR));
     const next = ladder.find((c) => c < exact.contextSize);
     const canStep =
       next != null &&

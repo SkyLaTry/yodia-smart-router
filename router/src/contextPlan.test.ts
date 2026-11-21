@@ -6,6 +6,7 @@ import {
   CONTEXT_BUCKETS,
   DEFAULT_CTX_FIT_HEADROOM_RATIO,
   HARNESS_CTX_FLOOR,
+  PHYSICAL_CTX_FLOOR,
   planBestContext,
   resolveEngineContextMode,
   shouldReloadEngineForContext,
@@ -240,17 +241,19 @@ test("context never drops below the harness floor when the model allows it", () 
   });
 });
 
-test("buildContextStepDownLadder descends from planned to floor", () => {
-  const ladder = buildContextStepDownLadder(262_144, HARNESS_CTX_FLOOR);
+test("buildContextStepDownLadder descends from planned to physical floor", () => {
+  const ladder = buildContextStepDownLadder(262_144, PHYSICAL_CTX_FLOOR);
   assert.equal(ladder[0], 262_144);
-  assert.equal(ladder[ladder.length - 1], HARNESS_CTX_FLOOR);
+  assert.equal(ladder[ladder.length - 1], PHYSICAL_CTX_FLOOR);
   assert.ok(ladder.includes(218_453));
   assert.ok(ladder.includes(131_072));
+  assert.ok(ladder.includes(49_152), "dense mid rungs below 65k");
+  assert.ok(ladder.includes(HARNESS_CTX_FLOOR));
   for (let i = 1; i < ladder.length; i++) {
     assert.ok(ladder[i]! < ladder[i - 1]!, `not descending at ${i}`);
   }
-  assert.deepEqual(buildContextStepDownLadder(HARNESS_CTX_FLOOR), [
-    HARNESS_CTX_FLOOR,
+  assert.deepEqual(buildContextStepDownLadder(PHYSICAL_CTX_FLOOR), [
+    PHYSICAL_CTX_FLOOR,
   ]);
   assert.ok(CONTEXT_BUCKETS.includes(262_144));
 });

@@ -12,9 +12,13 @@ import {
   usableHostRamForWeights,
 } from "./ramBudget.js";
 
-/** Same practical buckets as Yodia `steppedContextLoad.CONTEXT_BUCKETS`. */
+/**
+ * Same practical buckets as Yodia `steppedContextLoad.CONTEXT_BUCKETS`.
+ * Dense rungs 32k→65k so health step-down can land near host-max (~49k).
+ */
 export const CONTEXT_BUCKETS = [
-  4_096, 8_192, 16_384, 32_768, 65_536, 87_381, 109_227, 131_072, 174_763,
+  4_096, 8_192, 12_288, 16_384, 24_576, 32_768, 36_864, 40_960, 45_056,
+  49_152, 53_248, 57_344, 61_440, 65_536, 87_381, 109_227, 131_072, 174_763,
   218_453, 262_144, 524_288, 1_048_576,
 ] as const;
 
@@ -32,8 +36,15 @@ export function resolveModelMaxCtx(raw?: number | null): number {
   return OPEN_MODEL_CTX_MAX;
 }
 
-/** Harness / agent tool-loop floor (Yodia LMS optimal Phase A). */
+/** Preferred harness / agent tool-loop floor (Yodia aims here first). */
 export const HARNESS_CTX_FLOOR = 65_536;
+
+/**
+ * Absolute physical load floor for ExactPath health step-down.
+ * May land here when ≥{@link HARNESS_CTX_FLOOR} never answers /health.
+ * Keep in sync with Yodia `LOCAL_PHYSICAL_CTX_FLOOR`.
+ */
+export const PHYSICAL_CTX_FLOOR = 8_192;
 
 /** Conservative KV growth (~96 KiB/token) when no GGUF geometry is available. */
 export const FALLBACK_BYTES_PER_TOKEN = 96 * 1024;
@@ -161,12 +172,14 @@ export function snapContextBucket(tokens: number, max: number): number {
 }
 
 /**
- * Descending context ladder from a planned size down to the harness floor.
- * Used when ExactPath listens but never answers /health (huge n_ctx hang).
+ * Descending context ladder from a planned size down to the physical floor.
+ * Used when ExactPath listens but never answers /health (huge n_ctx hang) or
+ * OOMs above a host soft-cap (e.g. model healthy only ≤~51k).
+ * Default floor is {@link PHYSICAL_CTX_FLOOR} (not the 65k agent preference).
  */
 export function buildContextStepDownLadder(
   planned: number,
-  floor: number = HARNESS_CTX_FLOOR,
+  floor: number = PHYSICAL_CTX_FLOOR,
 ): number[] {
   const lo = Math.max(1, Math.floor(floor));
   const top = Math.max(lo, Math.floor(planned));
