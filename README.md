@@ -110,7 +110,7 @@ Leave `ENGINE_RELEASE` **unset** to reuse Yodia’s managed `llama-server`. When
 Yodia Providers / onboarding show **Update** when a managed tree is behind staging or `origin`.  
 Details: [docs/DESKTOP-INTEGRATION.md](./docs/DESKTOP-INTEGRATION.md).
 
-Consumers who only want the companion: install **[Yodia](https://github.com/SkyLaTry/Yodia/releases/latest)** — YSR is optional infrastructure.
+For those looking for the companion App: install **[Yodia](https://github.com/SkyLaTry/Yodia/releases/latest)** — YSR is optional infrastructure.
 
 ---
 
