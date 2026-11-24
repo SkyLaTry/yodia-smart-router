@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   isUnknownArchitectureLoadError,
   minBuildForArchitecture,
+  parseGithubReleaseDownloadUrl,
 } from "./engineRelease.js";
 import { fatalEngineLoadErrorFromLog } from "./ggufCompat.js";
 
@@ -32,5 +33,31 @@ describe("engineRelease arch gates", () => {
     assert.ok(msg);
     assert.match(msg!, /inkling2_loop/);
     assert.match(msg!, /engine update/i);
+  });
+
+  it("parses GitHub latest/download and tagged download URLs", () => {
+    assert.deepEqual(
+      parseGithubReleaseDownloadUrl(
+        "https://github.com/SkyLaTry/yodia-smart-router/releases/latest/download/ysr-engine-linux-x64-cuda.tar.gz",
+      ),
+      {
+        owner: "SkyLaTry",
+        repo: "yodia-smart-router",
+        tag: "latest",
+        assetName: "ysr-engine-linux-x64-cuda.tar.gz",
+      },
+    );
+    assert.deepEqual(
+      parseGithubReleaseDownloadUrl(
+        "https://github.com/SkyLaTry/yodia-smart-router/releases/download/v0.1.4/ysr-engine-linux-x64-cpu.tar.gz.sha256",
+      ),
+      {
+        owner: "SkyLaTry",
+        repo: "yodia-smart-router",
+        tag: "v0.1.4",
+        assetName: "ysr-engine-linux-x64-cpu.tar.gz.sha256",
+      },
+    );
+    assert.equal(parseGithubReleaseDownloadUrl("https://example.com/x.tar.gz"), null);
   });
 });

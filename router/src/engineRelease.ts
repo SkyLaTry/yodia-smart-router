@@ -7,6 +7,10 @@
  *
  * Assets: ysr-engine-{linux|win}-x64-{cuda|vulkan|cpu}.tar.gz (+ optional .sha256)
  * Install: ~/.yodia-smart-router/engine/release/ + symlink bin/llama-server
+ * Accel: nvidia-smi → cuda, else vulkan (linux/win), else cpu.
+ *
+ * Private GitHub Releases 404 on browser URLs; fetchBytes falls back to the
+ * Releases API + GITHUB_TOKEN / GH_TOKEN / YODIA_GITHUB_TOKEN / `gh auth token`.
  *
  * Auto-heal: on unknown-architecture / too-old binary, ensureEngineModel may call
  * ensureEngineFromRelease({ force: true }) once when YSR_ENGINE_AUTO_UPDATE≠0.
@@ -131,21 +135,125 @@ function writeStamp(stamp: EngineReleaseStamp): void {
   fs.writeFileSync(stampPath(), JSON.stringify(stamp, null, 2) + "\n");
 }
 
-async function fetchBytes(url: string): Promise<Buffer> {
-  const headers: Record<string, string> = {
-    "User-Agent": "yodia-smart-router-engine-release",
-    Accept: "application/octet-stream",
-  };
-  const token = (
+/** Env token, else `gh auth token` (owner/dev machines while the repo is private). */
+export function githubAuthToken(): string | null {
+  const env = (
     process.env.GITHUB_TOKEN ||
     process.env.GH_TOKEN ||
     process.env.YODIA_GITHUB_TOKEN ||
     ""
   ).trim();
+  if (env) return env;
+  try {
+    const r = spawnSync("gh", ["auth", "token"], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    if (r.status === 0) {
+      const t = (r.stdout || "").trim();
+      if (t) return t;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+export type GithubReleaseDownloadRef = {
+  owner: string;
+  repo: string;
+  /** `latest` or a tag like `v0.1.4` */
+  tag: string;
+  assetName: string;
+};
+
+/** Parse github.com/.../releases/{latest|download/TAG}/download/ASSET urls. */
+export function parseGithubReleaseDownloadUrl(
+  url: string,
+): GithubReleaseDownloadRef | null {
+  try {
+    const u = new URL(url);
+    if (!/^(www\.)?github\.com$/i.test(u.hostname)) return null;
+    const parts = u.pathname.split("/").filter(Boolean);
+    // owner/repo/releases/latest/download/NAME
+    // owner/repo/releases/download/TAG/NAME
+    if (parts.length < 5 || parts[2] !== "releases") return null;
+    const owner = parts[0]!;
+    const repo = parts[1]!;
+    if (parts[3] === "latest" && parts[4] === "download" && parts[5]) {
+      return { owner, repo, tag: "latest", assetName: parts[5]! };
+    }
+    if (parts[3] === "download" && parts[4] && parts[5]) {
+      return { owner, repo, tag: parts[4]!, assetName: parts[5]! };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchGithubApiAsset(
+  ref: GithubReleaseDownloadRef,
+  token: string,
+): Promise<Buffer> {
+  const headers: Record<string, string> = {
+    "User-Agent": "yodia-smart-router-engine-release",
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${token}`,
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  const releasePath =
+    ref.tag === "latest"
+      ? `https://api.github.com/repos/${ref.owner}/${ref.repo}/releases/latest`
+      : `https://api.github.com/repos/${ref.owner}/${ref.repo}/releases/tags/${encodeURIComponent(ref.tag)}`;
+  const metaRes = await fetch(releasePath, { headers, redirect: "follow" });
+  if (!metaRes.ok) {
+    throw new Error(`GitHub release meta HTTP ${metaRes.status} for ${releasePath}`);
+  }
+  const meta = (await metaRes.json()) as {
+    assets?: Array<{ name?: string; url?: string }>;
+  };
+  const asset = (meta.assets || []).find((a) => a.name === ref.assetName);
+  if (!asset?.url) {
+    throw new Error(
+      `Asset ${ref.assetName} not on ${ref.owner}/${ref.repo}@${ref.tag}`,
+    );
+  }
+  const binHeaders: Record<string, string> = {
+    "User-Agent": "yodia-smart-router-engine-release",
+    Accept: "application/octet-stream",
+    Authorization: `Bearer ${token}`,
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  const binRes = await fetch(asset.url, { headers: binHeaders, redirect: "follow" });
+  if (!binRes.ok) {
+    throw new Error(`GitHub asset HTTP ${binRes.status} for ${ref.assetName}`);
+  }
+  return Buffer.from(await binRes.arrayBuffer());
+}
+
+async function fetchBytes(url: string): Promise<Buffer> {
+  const headers: Record<string, string> = {
+    "User-Agent": "yodia-smart-router-engine-release",
+    Accept: "application/octet-stream",
+  };
+  const token = githubAuthToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(url, { headers, redirect: "follow" });
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  return Buffer.from(await res.arrayBuffer());
+  if (res.ok) return Buffer.from(await res.arrayBuffer());
+
+  // Private repos 404 on browser_download_url even with a Bearer token —
+  // resolve via the Releases API + asset id instead.
+  const ref = parseGithubReleaseDownloadUrl(url);
+  if (ref && token && (res.status === 404 || res.status === 403)) {
+    return fetchGithubApiAsset(ref, token);
+  }
+  if (ref && !token && (res.status === 404 || res.status === 403)) {
+    throw new Error(
+      `HTTP ${res.status} for ${url} (private Release — set GITHUB_TOKEN / GH_TOKEN, or run gh auth login)`,
+    );
+  }
+  throw new Error(`HTTP ${res.status} for ${url}`);
 }
 
 async function fetchOptionalSha256(assetUrl: string): Promise<string | null> {
