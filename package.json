@@ -1,6 +1,6 @@
 {
   "name": "yodia-smart-router",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "description": "Yodia Smart Router + Yodia Engine — local-first OpenAI-compat proxy for agent harnesses",
   "type": "module",

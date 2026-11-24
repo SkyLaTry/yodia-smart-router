@@ -1,5 +1,9 @@
 import type { DiscoveredModel, LocalStore } from "./types.js";
-import { catalogAsDiscovered, findCatalogModel, readCatalog } from "./catalog.js";
+import {
+  catalogAsDiscovered,
+  findCatalogModel,
+  readCatalog,
+} from "./catalog.js";
 import {
   importAppDataGgufs,
   importLmStudioModels,
@@ -7,7 +11,10 @@ import {
 } from "./lmsImport.js";
 import { importOllamaModels, ollamaRoot } from "./ollamaImport.js";
 import { localAwareFetch } from "./localFetch.js";
+import { catalogPath } from "./paths.js";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const DEFAULT_ENDPOINTS: Array<{
   store: LocalStore;
@@ -115,6 +122,68 @@ function peerDiskScanTtlMs(): number {
   return Number.isFinite(n) && n >= 0 ? n : 60_000;
 }
 
+function mtimeMs(p: string): number {
+  try {
+    return fs.statSync(p).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+/** Newest mtime under a peer root (shallow + one level for LMS org folders). */
+function newestPeerStoreMtimeMs(root: string, maxDepth = 3): number {
+  if (!fs.existsSync(root)) return 0;
+  let newest = mtimeMs(root);
+  const walk = (dir: string, depth: number): void => {
+    if (depth < 0) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        newest = Math.max(newest, mtimeMs(p));
+        walk(p, depth - 1);
+      } else if (e.isFile() && e.name.toLowerCase().endsWith(".gguf")) {
+        newest = Math.max(newest, mtimeMs(p));
+      }
+    }
+  };
+  walk(root, maxDepth);
+  return newest;
+}
+
+function appDataGgufRoots(): string[] {
+  const home = os.homedir();
+  const roots = [
+    path.join(home, ".local", "share", "com.yodiav2.desktop", "models", "gguf"),
+  ];
+  const envApp = (process.env.YODIA_APP_DATA || "").trim();
+  if (envApp) roots.push(path.join(envApp, "models", "gguf"));
+  return roots;
+}
+
+/**
+ * True when a peer warehouse looks newer than `catalog.json` — forces a rescan
+ * even inside the TTL so freshly downloaded LMS/Ollama GGUFs show up on the
+ * next `/v1/models` without waiting a full minute (and without spawning peers).
+ */
+export function peerStoresLikelyChanged(): boolean {
+  const catalogMt = mtimeMs(catalogPath());
+  if (catalogMt <= 0) return true;
+  const roots: string[] = [];
+  if (process.env.YSR_SCAN_LMS !== "0") roots.push(lmStudioModelsRoot());
+  if (process.env.YSR_SCAN_OLLAMA !== "0") roots.push(ollamaRoot());
+  if (process.env.YSR_SCAN_APPDATA !== "0") roots.push(...appDataGgufRoots());
+  for (const root of roots) {
+    if (newestPeerStoreMtimeMs(root) > catalogMt + 500) return true;
+  }
+  return false;
+}
+
 /**
  * Register GGUFs already on disk from other local engines. Nothing is copied —
  * the catalog stores the original path so a model pulled by LM Studio, Ollama,
@@ -122,6 +191,7 @@ function peerDiskScanTtlMs(): number {
  * not need to be running, and we never spawn their inference binaries.
  *
  * Throttled (default 60s) so `/v1/models` stays hot under boot storms.
+ * Automatically forces a scan when peer stores look newer than catalog.json.
  * `YSR_SCAN_PEERS=0` disables; per-root: `YSR_SCAN_LMS=0` / `YSR_SCAN_OLLAMA=0`
  * / `YSR_SCAN_APPDATA=0`. Force with `{ force: true }` on serve start.
  */
@@ -129,7 +199,8 @@ export function scanPeerModelStores(opts?: { force?: boolean }): number {
   if (process.env.YSR_SCAN_PEERS === "0") return 0;
   const ttl = peerDiskScanTtlMs();
   const now = Date.now();
-  if (!opts?.force && ttl > 0 && now - lastPeerDiskScanAt < ttl) {
+  const force = Boolean(opts?.force) || peerStoresLikelyChanged();
+  if (!force && ttl > 0 && now - lastPeerDiskScanAt < ttl) {
     return 0;
   }
   lastPeerDiskScanAt = now;

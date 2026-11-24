@@ -174,6 +174,7 @@ Usage:
   yodia-smart-router models import <path-to.gguf>   # register a GGUF by path (no copy)
   yodia-smart-router models import-lms [filter]     # scan ~/.lmstudio/models (no copy)
   yodia-smart-router models import-ollama [filter]  # scan ~/.ollama/models blobs (no copy)
+  yodia-smart-router models rescan-peers            # force LMS/Ollama/AppData disk import (no spawn)
   yodia-smart-router profile [model-id]         # GGUF dim EstimatePath profile
   yodia-smart-router bench [model-id]           # live tok/s + quality table
   yodia-smart-router research matmul
@@ -363,6 +364,18 @@ async function main(): Promise<void> {
         console.log(
           `${m.id}\t${m.role || "target"}\t${mb}\t${m.mmproj_path ? "mmproj" : ""}\t${m.path}`,
         );
+      }
+      return;
+    }
+    if (sub === "rescan-peers") {
+      const n = scanPeerModelStores({ force: true });
+      const { readCatalog } = await import("./catalog.js");
+      const cat = readCatalog();
+      console.log(
+        `peer-disk rescan: touched ${n} path(s); catalog now has ${cat.models.length} model(s)`,
+      );
+      for (const m of cat.models) {
+        console.log(`${m.id}\t${m.path}`);
       }
       return;
     }
