@@ -154,6 +154,16 @@ export function fatalEngineLoadErrorFromLog(logTail: string): string | null {
       `This GGUF needs a newer/forked llama-server, or a different quant.`
     );
   }
+  const archUnknown = slice.match(
+    /unknown model architecture:\s*'([^']+)'/i,
+  );
+  if (archUnknown) {
+    return (
+      `llama-server does not support architecture '${archUnknown[1]}' ` +
+      `(binary too old or wrong fork). Run \`ysr engine update\` or set ` +
+      `YSR_ENGINE_RELEASE to the YSR engine CDN, then retry.`
+    );
+  }
   if (
     /failed to load model/i.test(slice) &&
     /exiting due to model loading error/i.test(slice)

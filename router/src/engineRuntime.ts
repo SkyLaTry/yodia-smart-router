@@ -57,6 +57,12 @@ import {
   inspectGgufPathRuntimeCompat,
   llamaBinarySupportsPrismPrivatePacking,
 } from "./ggufCompat.js";
+import {
+  binaryTooOldForArch,
+  engineAutoUpdateEnabled,
+  ensureEngineFromRelease,
+  isUnknownArchitectureLoadError,
+} from "./engineRelease.js";
 import { maybeWriteSanitizedChatTemplate } from "./chatTemplateCompat.js";
 import {
   probeEngineBinaryCaps,
@@ -1001,6 +1007,8 @@ export async function ensureEngineModel(
     _ensureStartedAt?: number;
     /** @internal count of health-failure step-downs so far */
     _stepDownCount?: number;
+    /** @internal already tried YSR engine CDN heal once */
+    _engineReleaseRetried?: boolean;
   },
 ): Promise<EngineStatus> {
   ensureYsrDirs();
@@ -1049,13 +1057,34 @@ export async function ensureEngineModel(
   if (!compat.ok) {
     runtimeNeeds.prismPrivatePacking = true;
   }
-  const binary = resolveLlamaServerBinaryForNeeds(runtimeNeeds);
+  let binary = resolveLlamaServerBinaryForNeeds(runtimeNeeds);
+  if (
+    binary &&
+    !opts?._engineReleaseRetried &&
+    engineAutoUpdateEnabled() &&
+    binaryTooOldForArch(binary, archHint)
+  ) {
+    try {
+      const healed = await ensureEngineFromRelease({ force: true });
+      process.env.YSR_LLAMA_SERVER = healed.path;
+      binary = healed.path;
+      fs.appendFileSync(
+        path.join(ysrHome(), "logs", "engine.log"),
+        `engine-release: upgraded binary for arch=${archHint || "?"} → ${healed.path} (${healed.assetUrl})\n`,
+      );
+    } catch (e) {
+      fs.appendFileSync(
+        path.join(ysrHome(), "logs", "engine.log"),
+        `engine-release: preflight upgrade failed: ${e instanceof Error ? e.message : String(e)}\n`,
+      );
+    }
+  }
   if (!binary) {
     return {
       ...getEngineStatus(),
       running: false,
       error:
-        "No llama-server binary found. Set YSR_LLAMA_SERVER, install llama.cpp, or keep an LM Studio backend on disk.",
+        "No llama-server binary found. Set YSR_LLAMA_SERVER, run `ysr engine update`, or keep an LM Studio backend on disk.",
     };
   }
   /* Flint arch requires llama_model_flint (LMS 0.4.28+ / matching llama.cpp).
@@ -1616,6 +1645,31 @@ export async function ensureEngineModel(
         );
       } catch {
         /* ignore */
+      }
+      if (
+        !opts?._engineReleaseRetried &&
+        engineAutoUpdateEnabled() &&
+        (isUnknownArchitectureLoadError(fatalLoad) ||
+          isUnknownArchitectureLoadError(logTail) ||
+          binaryTooOldForArch(binary, archHint))
+      ) {
+        try {
+          const healed = await ensureEngineFromRelease({ force: true });
+          process.env.YSR_LLAMA_SERVER = healed.path;
+          fs.appendFileSync(
+            logPath,
+            `engine-release: retry after CDN install → ${healed.path}\n`,
+          );
+          return ensureEngineModel(modelIdOrPath, {
+            ...opts,
+            _engineReleaseRetried: true,
+          });
+        } catch (e) {
+          fs.appendFileSync(
+            logPath,
+            `engine-release: heal failed: ${e instanceof Error ? e.message : String(e)}\n`,
+          );
+        }
       }
       return {
         ...getEngineStatus(),

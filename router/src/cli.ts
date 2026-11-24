@@ -179,6 +179,7 @@ Usage:
   yodia-smart-router bench [model-id]           # live tok/s + quality table
   yodia-smart-router research matmul
   yodia-smart-router engine status|start|stop|unload|test [model-id]
+  yodia-smart-router engine update [--check]   # download ExactPath from YSR engine CDN
   yodia-smart-router engine moe-fit <model.gguf> [vram-GiB] [ram-GiB]
   yodia-smart-router engine caps
   yodia-smart-router harness sync <evo|pi|prime|hermes|openclaw|opencode|claude>
@@ -187,6 +188,8 @@ Usage:
 
 Env:
   YSR_PORT YSR_ENGINE_PORT YSR_HOME YSR_LLAMA_SERVER YSR_ENGINE_CACHE
+  YSR_ENGINE_RELEASE            # CDN base (default: SkyLaTry/yodia-smart-router latest/download)
+  YSR_ENGINE_AUTO_UPDATE=0         # disable load-time CDN heal for unknown/too-old arches
   YSR_QUALITY_MODE YSR_JOB_FLOOR_CTX YSR_DRAFT_GGUF YSR_DRAFT_MODEL_ID
   YSR_PREFETCH YSR_PREFETCH_BYTES YSR_REPROFILE=1 YSR_WARMUP=0
   YSR_ENGINE_CTX=power|max|min  # power/max=VRAM-fit (default); min=65k agent preference
@@ -535,6 +538,61 @@ async function main(): Promise<void> {
       const report = await runEngineSelfTest({ modelId });
       printEngineSelfTest(report);
       process.exit(report.ok ? 0 : 1);
+    }
+    if (sub === "update") {
+      const {
+        engineReleaseBaseUrl,
+        engineReleaseUpdateAvailable,
+        ensureEngineFromRelease,
+        probeLlamaBuildNumber,
+        readEngineReleaseStamp,
+      } = await import("./engineRelease.js");
+      const checkOnly = args.includes("--check");
+      const base = engineReleaseBaseUrl();
+      if (!base) {
+        console.error(
+          "Engine CDN disabled (YSR_ENGINE_RELEASE=0). Set YSR_ENGINE_RELEASE to a Release download base.",
+        );
+        process.exit(1);
+      }
+      if (checkOnly) {
+        const avail = await engineReleaseUpdateAvailable();
+        const stamp = readEngineReleaseStamp();
+        console.log(
+          JSON.stringify(
+            {
+              base,
+              update_available: avail,
+              stamp,
+              local_build: resolveLlamaServerBinary()
+                ? probeLlamaBuildNumber(resolveLlamaServerBinary()!)
+                : null,
+            },
+            null,
+            2,
+          ),
+        );
+        process.exit(avail ? 0 : 0);
+      }
+      const force = args.includes("--force");
+      const result = await ensureEngineFromRelease({ force });
+      process.env.YSR_LLAMA_SERVER = result.path;
+      console.log(
+        JSON.stringify(
+          {
+            ok: true,
+            reused: result.reused,
+            path: result.path,
+            accel: result.accel,
+            assetUrl: result.assetUrl,
+            build: probeLlamaBuildNumber(result.path),
+            stamp: readEngineReleaseStamp(),
+          },
+          null,
+          2,
+        ),
+      );
+      return;
     }
     if (sub === "roofline") {
       const target = args[3] ? Number(args[3]) : undefined;
