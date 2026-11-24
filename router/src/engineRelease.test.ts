@@ -8,9 +8,11 @@ import {
 import { fatalEngineLoadErrorFromLog } from "./ggufCompat.js";
 
 describe("engineRelease arch gates", () => {
-  it("requires b12600+ for inkling2_loop", () => {
+  it("requires b12600+ for inkling2_loop and qwen35", () => {
     assert.equal(minBuildForArchitecture("inkling2_loop"), 12600);
-    assert.equal(minBuildForArchitecture("qwen35"), null);
+    assert.equal(minBuildForArchitecture("qwen35"), 12600);
+    assert.equal(minBuildForArchitecture("qwen3"), 12600);
+    assert.equal(minBuildForArchitecture("llama"), null);
   });
 
   it("detects unknown-architecture load errors", () => {

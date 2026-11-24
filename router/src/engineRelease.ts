@@ -31,6 +31,9 @@ const DEFAULT_BASE =
 export const ARCH_MIN_LLAMA_BUILD: Record<string, number> = {
   inkling2_loop: 12600,
   inkling2: 12600,
+  /** Current Heretic / stock qwen3.5 GGUFs need the same modern ExactPath pack. */
+  qwen35: 12600,
+  qwen3: 12600,
 };
 
 export type EngineReleaseStamp = {
