@@ -7,7 +7,9 @@ import { cudaVendorLibDirs } from "./engineLaunch.js";
 import {
   healStaleYsrCtxCap,
   isManagedEngineBinary,
+  isReleaseEngineBinary,
   loadYsrRouterEnv,
+  probeLlamaBinaryAccel,
   ysrHome,
 } from "./paths.js";
 
@@ -106,6 +108,31 @@ test("healStaleYsrCtxCap drops sub-floor YSR_CTX_CAP from env + router.env", () 
   assert.match(healed, /# YSR_CTX_CAP=8192/);
   assert.doesNotMatch(healed, /^YSR_CTX_CAP=8192$/m);
   fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("probeLlamaBinaryAccel follows symlink into engine/release cuda pack", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ysr-accel-"));
+  const prev = process.env.YSR_HOME;
+  process.env.YSR_HOME = home;
+  try {
+    const release = path.join(home, "engine", "release");
+    const binDir = path.join(home, "bin");
+    fs.mkdirSync(release, { recursive: true });
+    fs.mkdirSync(binDir, { recursive: true });
+    const realBin = path.join(release, "llama-server");
+    fs.writeFileSync(realBin, "x", { mode: 0o755 });
+    fs.writeFileSync(path.join(release, "libggml-cuda.so"), "x");
+    fs.writeFileSync(path.join(release, "libcudart.so.13"), "x");
+    const link = path.join(binDir, "llama-server");
+    fs.symlinkSync(realBin, link);
+    assert.equal(probeLlamaBinaryAccel(link), "cuda");
+    assert.equal(isReleaseEngineBinary(link), true);
+    assert.equal(isReleaseEngineBinary(realBin), true);
+  } finally {
+    if (prev === undefined) delete process.env.YSR_HOME;
+    else process.env.YSR_HOME = prev;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("loadYsrRouterEnv never applies sub-floor YSR_CTX_CAP", () => {

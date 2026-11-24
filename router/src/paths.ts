@@ -192,16 +192,23 @@ function pathHintAccel(p: string): LlamaAccel {
 
 /** Infer GPU libs beside a thin LMS-style launcher. */
 export function probeLlamaBinaryAccel(binPath: string): LlamaAccel {
-  const hint = pathHintAccel(binPath);
+  /* Symlinks under $YSR_HOME/bin → engine/release must resolve first —
+   * otherwise we scan the empty bin/ dir and mislabel CUDA packs as cpu. */
+  const real = realBinaryPath(binPath);
+  const hint = pathHintAccel(real);
   if (hint !== "unknown") return hint;
-  const dir = path.dirname(binPath);
+  const linkHint = pathHintAccel(binPath);
+  if (linkHint !== "unknown") return linkHint;
+  const dir = path.dirname(real);
+  const linkDir = path.dirname(path.resolve(binPath));
   const libDir = path.join(dir, "ye-llama-lib");
   const scan = [dir, libDir];
+  if (linkDir !== dir) scan.push(linkDir);
   /* launcher script → real bin */
   try {
-    const txt = fs.readFileSync(binPath, "utf8");
+    const txt = fs.readFileSync(real, "utf8");
     if (txt.startsWith("#!") && /ye-llama-lib/.test(txt)) {
-      scan.push(path.join(path.dirname(binPath), "ye-llama-lib"));
+      scan.push(path.join(dir, "ye-llama-lib"));
     }
   } catch {
     /* binary */
@@ -220,14 +227,14 @@ export function probeLlamaBinaryAccel(binPath: string): LlamaAccel {
       return "cpu";
   }
   try {
-    const r = spawnSync("ldd", [binPath], { encoding: "utf8", timeout: 3000 });
+    const r = spawnSync("ldd", [real], { encoding: "utf8", timeout: 3000 });
     const ldd = `${r.stdout || ""}${r.stderr || ""}`;
     if (/cuda|libcudart|cublas/i.test(ldd)) return "cuda";
     if (/vulkan|libvulkan/i.test(ldd)) return "vulkan";
   } catch {
     /* ignore */
   }
-  return hint === "unknown" ? "cpu" : hint;
+  return "cpu";
 }
 
 function accelScore(a: LlamaAccel, preferGpu: boolean): number {
@@ -257,6 +264,9 @@ function collectCandidates(opts?: { forcePeerBackends?: boolean }): string[] {
   const prismBinName = `prism-llama-server${exe}`;
 
   add((process.env.YSR_LLAMA_SERVER || "").trim() || null);
+
+  /* Published ExactPath pack (ysr engine update / CDN) — prefer over stale managed. */
+  add(path.join(ysrHome(), "engine", "release", binName));
 
   add(path.join(ysrHome(), "bin", yeBinName));
   add(path.join(ysrHome(), "bin", prismBinName));
@@ -448,6 +458,8 @@ export function llamaBinaryRunnable(binPath: string): boolean {
  * must not outrank a CUDA backend when a GPU is present.
  */
 const MANAGED_ENGINE_BONUS = 60;
+/** CDN ExactPath pack under `$YSR_HOME/engine/release` outranks scavenged peers. */
+const RELEASE_ENGINE_BONUS = 90;
 
 /** Installed by us under `$YSR_HOME/bin`, rather than borrowed from an app.
  *  Symlinks that point outside `$YSR_HOME` (e.g. LMS CUDA) are peers — not managed. */
@@ -463,6 +475,20 @@ export function isManagedEngineBinary(binPath: string): boolean {
     return false;
   }
   return true;
+}
+
+/** True when the real binary lives in the CDN/engine-release install dir. */
+export function isReleaseEngineBinary(binPath: string): boolean {
+  const releaseDir = path.resolve(path.join(ysrHome(), "engine", "release"));
+  try {
+    const real = fs.realpathSync(binPath);
+    return real === releaseDir || real.startsWith(`${releaseDir}${path.sep}`);
+  } catch {
+    const resolved = path.resolve(binPath);
+    return (
+      resolved === releaseDir || resolved.startsWith(`${releaseDir}${path.sep}`)
+    );
+  }
 }
 
 export function rankLlamaBinaries(opts?: {
@@ -500,7 +526,8 @@ export function rankLlamaBinaries(opts?: {
      * measured +7.2% over LM Studio 2.28.2 on identical flags, so losing that
      * race is a real throughput loss. ye- builds keep their own handling.
      */
-    if (!yeHook && isManagedEngineBinary(p)) score += MANAGED_ENGINE_BONUS;
+    if (isReleaseEngineBinary(p)) score += RELEASE_ENGINE_BONUS;
+    else if (!yeHook && isManagedEngineBinary(p)) score += MANAGED_ENGINE_BONUS;
     /* Prefer newer LMS CUDA12 builds (2.28+). Score the real path (symlink targets). */
     const verM = /avx2-(\d+)\.(\d+)\.(\d+)/.exec(real);
     if (verM) {

@@ -217,6 +217,9 @@ Env:
 }
 
 async function main(): Promise<void> {
+  /* All commands need router.env (YSR_LLAMA_SERVER / YSR_VISION / …) —
+   * not only `serve`. Engine load/status otherwise ignore pins and mis-attach mmproj. */
+  loadYsrRouterEnv();
   const args = process.argv.slice(2);
   const cmd = args[0] || "serve";
   if (cmd === "-h" || cmd === "--help" || cmd === "help") {
