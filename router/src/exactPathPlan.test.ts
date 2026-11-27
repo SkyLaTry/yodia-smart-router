@@ -245,6 +245,95 @@ test("two different model max windows produce different fingerprints", () => {
   );
 });
 
+test("contended free VRAM shrinks ctx instead of power-growing into RAM dump", () => {
+  // 16 GiB weights + ~18 GiB free: unbounded grow leaves too little for weights.
+  // Fake census tensors are tiny — residency uses meta.bytes / KV math, not placement.
+  const meta = fakeMeta({
+    path: "/qwen-27b.gguf",
+    ctx: 262_144,
+    layers: 65,
+    weightBytes: 16 * 1024 ** 3,
+  });
+  const hw = {
+    ...gpu24,
+    vramFreeBytes: 18 * 1024 ** 3,
+  };
+  const p = planExactPath({
+    meta,
+    weightBytes: meta.bytes,
+    hw,
+    jobFloorCtx: 65_536,
+    lockContext: false,
+    placementEnabled: false,
+  });
+  assert.ok(
+    p.contextSize >= 65_536 && p.contextSize < 180_000,
+    `ctx should shrink for GPU residency, got ${p.contextSize}`,
+  );
+  // Without residency pressure, the same host may plan a larger window.
+  const grown = planExactPath({
+    meta,
+    weightBytes: meta.bytes,
+    hw: { ...gpu24, vramFreeBytes: 22 * 1024 ** 3 },
+    jobFloorCtx: 65_536,
+    lockContext: false,
+    placementEnabled: false,
+  });
+  assert.ok(
+    p.contextSize <= grown.contextSize,
+    `contended ctx ${p.contextSize} should be ≤ roomy ${grown.contextSize}`,
+  );
+});
+
+test("soft mid-ladder ctx when full-GPU weights fit above 65k", () => {
+  // Smaller weights leave KV room for ≥131k under fake-meta KV rates.
+  const meta = fakeMeta({
+    path: "/mid-ladder.gguf",
+    ctx: 262_144,
+    layers: 32,
+    weightBytes: 5 * 1024 ** 3,
+  });
+  const p = planExactPath({
+    meta,
+    weightBytes: meta.bytes,
+    hw: { ...gpu24, vramFreeBytes: 23 * 1024 ** 3 },
+    jobFloorCtx: 65_536,
+    lockContext: false,
+    placementEnabled: false,
+  });
+  assert.ok(
+    p.contextSize >= 100_000,
+    `expected soft mid-ladder ctx, got ${p.contextSize}`,
+  );
+  assert.equal(p.nGpuLayers, p.nLayers);
+});
+
+test("near-empty free VRAM does not claim -ngl N with all-RAM placement", () => {
+  const meta = fakeMeta({
+    path: "/qwen-starved.gguf",
+    ctx: 262_144,
+    layers: 65,
+    weightBytes: 16 * 1024 ** 3,
+  });
+  const hw = {
+    ...gpu24,
+    vramFreeBytes: 200 * 1024 ** 2, // 0.2 GiB — post-OOM / Voicebox steal
+  };
+  const p = planExactPath({
+    meta,
+    weightBytes: meta.bytes,
+    hw,
+    jobFloorCtx: 65_536,
+    lockContext: false,
+    placementEnabled: true,
+  });
+  assert.ok(
+    !p.placement || p.placement.bytesByTier.gpu <= 0,
+    "expected no GPU weight budget",
+  );
+  assert.equal(p.nGpuLayers, 0);
+});
+
 test("lockContext pins job floor under power mode (Yodia chat warm)", () => {
   const prev = process.env.YSR_ENGINE_CTX;
   delete process.env.YSR_ENGINE_CTX;

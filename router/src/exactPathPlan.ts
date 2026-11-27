@@ -8,6 +8,7 @@ import type { HardwareSnapshot } from "./loadPlanner.js";
 import { planLoad, type LoadPlanExt } from "./loadPlanner.js";
 import {
   HARNESS_CTX_FLOOR,
+  MID_CTX_LADDER_TARGET,
   resolveEngineContextMode,
   resolveModelMaxCtx,
   VRAM_HEADROOM_BYTES,
@@ -254,6 +255,73 @@ export function planExactPath(input: ExactPathPlanInput): ExactPathPlan {
       kvBytes,
   );
 
+  /*
+   * CUDA/Vulkan hosts: shrink KV when weight spill would kill decode speed.
+   * Contended free VRAM + power-grown context otherwise yields `-ngl N` + nearly
+   * all `-ot *=CPU` at ~1 tok/s — chat "timeouts" while doctor still says cuda.
+   *
+   * Balance (not floor-or-bust): keep ≥ YSR_PREFER_GPU_WEIGHT_RATIO (default
+   * 0.85) of weights on GPU, preferring the mid ladder (131k) over clamping to
+   * the 65k harness floor when light hybrid still fits. Full-GPU max wins when
+   * it already reaches the soft target.
+   */
+  if (
+    !cpuOnly &&
+    plan.computeMode !== "cpu" &&
+    process.env.YSR_PREFER_GPU_RESIDENCY !== "0" &&
+    plan.contextSize > jobFloor
+  ) {
+    const ratioRaw = Number(process.env.YSR_PREFER_GPU_WEIGHT_RATIO || 0.85);
+    const minGpuRatio = Math.min(
+      1,
+      Math.max(0.5, Number.isFinite(ratioRaw) ? ratioRaw : 0.85),
+    );
+    const minGpuBytes = input.weightBytes * minGpuRatio;
+    if (weightBudget < minGpuBytes) {
+      const vramTotal = input.hw.vramBytes;
+      const vramFree =
+        input.hw.vramFreeBytes && input.hw.vramFreeBytes > 0
+          ? input.hw.vramFreeBytes
+          : vramTotal;
+      const vramUsable = Math.max(
+        0,
+        Math.min(vramFree, vramTotal) - VRAM_HEADROOM_BYTES - vramReserve,
+      );
+      const softTarget = Math.max(jobFloor, MID_CTX_LADDER_TARGET);
+      const ctxForGpuBytes = (gpuBytes: number): number => {
+        const kvRoom = vramUsable - gpuBytes;
+        if (kvRoom <= 0) return jobFloor;
+        return Math.max(
+          jobFloor,
+          Math.min(
+            plan.contextSize - 1,
+            Math.floor(kvRoom / effectiveBytesPerToken),
+          ),
+        );
+      };
+      const fullGpuMaxCtx = ctxForGpuBytes(input.weightBytes);
+      const balancedMaxCtx = ctxForGpuBytes(minGpuBytes);
+      // Prefer full GPU when it already hits the soft mid ladder; else keep the
+      // largest ctx that still meets the min GPU-weight ratio.
+      let nextCap =
+        fullGpuMaxCtx >= softTarget ? fullGpuMaxCtx : balancedMaxCtx;
+      if (nextCap < softTarget && balancedMaxCtx >= softTarget) {
+        nextCap = softTarget;
+      }
+      nextCap = Math.max(jobFloor, Math.min(plan.contextSize - 1, nextCap));
+      const alreadyCapped =
+        Boolean(input.ctxCap && input.ctxCap > 0 && input.ctxCap <= nextCap);
+      if (!alreadyCapped && nextCap < plan.contextSize) {
+        return planExactPath({
+          ...input,
+          ctxCap: nextCap,
+          lockContext: true,
+          jobFloorCtx: Math.min(jobFloor, nextCap),
+        });
+      }
+    }
+  }
+
   const placementEnabled =
     input.placementEnabled !== false && process.env.YSR_PLACEMENT !== "0";
   let placement: Placement | null = null;
@@ -282,7 +350,11 @@ export function planExactPath(input: ExactPathPlanInput): ExactPathPlan {
         placementArgs.push(...mmapDisableLaunchArgs(input.binaryCaps));
       }
     }
-    if (plan.computeMode !== "cpu") ngl = nLayers;
+    // -ot pins evicted tensors; -ngl must stay at nLayers only while *some*
+    // weight remains on GPU. All-RAM placement + -ngl N is a CUDA timeout trap.
+    if (plan.computeMode !== "cpu") {
+      ngl = placement.bytesByTier.gpu > 0 ? nLayers : 0;
+    }
   }
 
   /*

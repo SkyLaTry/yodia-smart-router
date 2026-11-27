@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-11-27
+
+### Fixed
+- **GPU residency under contended VRAM:** ExactPath no longer power-grows KV into an all-RAM `-ot` dump while keeping a fake `-ngl N` (~1 tok/s "timeouts" with `backend=cuda`). Prefer ≥`YSR_PREFER_GPU_WEIGHT_RATIO` (default **0.85**) on GPU and the mid ladder (**131k**) over clamping to 65k; all-RAM placement sets `ngl=0`.
+- Honest placement when free VRAM is near zero (post-OOM / peer steal).
+
+### Changed
+- Docs: residency contract in AGENTS.md.
+
+
+
 ### Added
 - **Flint / glm47-style ExactPath path:** `ggufLooksGlm47StyleTools` detection; fail-closed load without `llama_model_flint` (override `YSR_FLINT_ALLOW_WEAK=1`); launch log `chat-path: glm47-style tools…`; response salvage for leaked `<tool_call>` / `<think>` (`glm47Salvage`).
 - **OpenRouter online:** attribution headers (`HTTP-Referer` / `X-OpenRouter-Title`) + passthrough of `x-generation-id` / rate-limit headers; docs example `YSR_ONLINE_MODEL=recursive/flint-v1.0:free`.
