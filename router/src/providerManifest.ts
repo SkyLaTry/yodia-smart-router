@@ -19,6 +19,7 @@ import {
   resolveModelMaxCtx,
 } from "./contextPlan.js";
 import { scanPeerModelStores } from "./discover.js";
+import { getEngineStatus } from "./engineRuntime.js";
 import { isMmprojGgufName } from "./lmsImport.js";
 
 export type ProviderModelEntry = {
@@ -99,12 +100,15 @@ export function resolveCatalogGlm47StyleTools(m: CatalogModel): boolean {
   }
 }
 
-function maxCatalogContextLength(models: CatalogModel[]): number {
-  let max = HARNESS_CTX_FLOOR;
-  for (const m of models) {
-    max = Math.max(max, resolveCatalogContextLength(m));
-  }
-  return max;
+/**
+ * Advertised window for `ysr/auto`. Prefer the live ExactPath `n_ctx` so harness
+ * TUI % matches the engine that will actually serve the turn. Fall back to the
+ * harness floor — never the max catalog GGUF window (that made 66k look like 25%).
+ */
+export function resolveAutoContextLength(): number {
+  const live = getEngineStatus().contextSize;
+  if (typeof live === "number" && live > 0) return live;
+  return HARNESS_CTX_FLOOR;
 }
 
 function friendlyName(m: CatalogModel): string {
@@ -134,12 +138,11 @@ export function buildProviderModels(opts?: {
       !isMmprojGgufName(m.id) &&
       (includeDrafts || m.role !== "draft"),
   );
-  const autoCtx = maxCatalogContextLength(loadable);
   const out: ProviderModelEntry[] = [
     {
       id: "ysr/auto",
-      name: "Yodia Smart Router (auto · per-turn intent pick)",
-      contextLength: autoCtx,
+      name: "YSR auto",
+      contextLength: resolveAutoContextLength(),
     },
   ];
   for (const m of loadable) {

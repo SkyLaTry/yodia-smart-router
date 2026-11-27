@@ -725,6 +725,7 @@ export function createRouterServer(config: RouterConfig): http.Server {
 
         if (upstream && !forceOnline) {
           const engineTurn = upstream.store === "engine";
+          let loadedContextSize: number | undefined;
           if (engineTurn) {
             const st = await loadEngineModel(
               upstream.id || upstream.localPath || "",
@@ -748,6 +749,9 @@ export function createRouterServer(config: RouterConfig): http.Server {
                 }),
               );
               return;
+            }
+            if (typeof st.contextSize === "number" && st.contextSize > 0) {
+              loadedContextSize = st.contextSize;
             }
             upstream = {
               ...upstream,
@@ -786,6 +790,11 @@ export function createRouterServer(config: RouterConfig): http.Server {
                 ? resolveCatalogReasoning(catalogRow)
                 : false,
             });
+            const liveCtx =
+              loadedContextSize ?? getEngineStatus().contextSize ?? undefined;
+            if (typeof liveCtx === "number" && liveCtx > 0) {
+              routeHeaders["x-ysr-context-window"] = String(liveCtx);
+            }
             await pipeUpstreamResponse(
               upstreamRes,
               res,

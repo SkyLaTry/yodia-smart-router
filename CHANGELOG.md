@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`ysr/auto` advertised context:** use live ExactPath `n_ctx` (else harness floor 65k), never max(catalog) GGUF window — harness TUIs were showing ~25% while the engine correctly 400'd at the loaded window.
+- Response headers now include `x-ysr-context-window` alongside `x-ysr-route` so agents can show accurate context %.
+
+### Changed
+- `ysr/auto` display name is `YSR auto` (tray clients show `YSR` + first 10 chars of the routed model).
+
 ## [0.1.8] - 2026-11-27
 
 ### Fixed
