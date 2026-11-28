@@ -5,6 +5,7 @@
  * marketing names never change contextLength / reasoning / load policy.
  */
 import {
+  preferPrimaryCatalogModels,
   pruneMissingCatalogModels,
   readCatalog,
   type CatalogModel,
@@ -132,11 +133,13 @@ export function buildProviderModels(opts?: {
   pruneMissingCatalogModels();
   const includeDrafts = opts?.includeDrafts ?? true;
   const cat = readCatalog();
-  const loadable = cat.models.filter(
-    (m) =>
-      !isMmprojGgufName(m.path) &&
-      !isMmprojGgufName(m.id) &&
-      (includeDrafts || m.role !== "draft"),
+  const loadable = preferPrimaryCatalogModels(
+    cat.models.filter(
+      (m) =>
+        !isMmprojGgufName(m.path) &&
+        !isMmprojGgufName(m.id) &&
+        (includeDrafts || m.role !== "draft"),
+    ),
   );
   const out: ProviderModelEntry[] = [
     {

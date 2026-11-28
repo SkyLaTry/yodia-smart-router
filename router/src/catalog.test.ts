@@ -9,9 +9,26 @@ import {
   catalogAsDiscovered,
   findCatalogModel,
   normalizeCatalogId,
+  preferPrimaryCatalogModels,
   resolveCatalogModel,
 } from "./catalog.js";
 import { resolveLlamaServerBinary } from "./paths.js";
+
+test("preferPrimaryCatalogModels drops -lms twin when native id exists", () => {
+  const rows = preferPrimaryCatalogModels([
+    { id: "Qwen3.8-27B-Q4_K_M" },
+    { id: "Qwen3.8-27B-Q4_K_M-lms" },
+    { id: "Inkling-2-Mini" },
+  ]);
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    ["Qwen3.8-27B-Q4_K_M", "Inkling-2-Mini"],
+  );
+  assert.deepEqual(
+    preferPrimaryCatalogModels([{ id: "Only-From-LMS-lms" }]).map((r) => r.id),
+    ["Only-From-LMS-lms"],
+  );
+});
 
 test("catalog registers and discovers engine models", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ysr-cat-"));

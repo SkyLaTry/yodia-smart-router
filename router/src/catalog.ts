@@ -294,11 +294,53 @@ export function scanAndRegisterGgufs(): CatalogModel[] {
   return added;
 }
 
+/**
+ * Peer import collision ids (`-lms` / `-ollama` / …) stay in catalog.json for
+ * path healing, but `/v1/models` should not list the same stem twice. Prefer
+ * the non-suffixed id when both exist.
+ */
+const PEER_COLLISION_SUFFIX_RE = /-(lms|ollama|app|peer)$/i;
+
+export function catalogIdStem(id: string): string {
+  return normalizeCatalogId(id).replace(PEER_COLLISION_SUFFIX_RE, "");
+}
+
+export function isPeerCollisionCatalogId(id: string): boolean {
+  return PEER_COLLISION_SUFFIX_RE.test(normalizeCatalogId(id));
+}
+
+/** Advertise-only filter — does not delete catalog rows. */
+export function preferPrimaryCatalogModels<T extends { id: string }>(
+  rows: readonly T[],
+): T[] {
+  const winnerByStem = new Map<string, T>();
+  for (const row of rows) {
+    const stem = catalogIdStem(row.id);
+    const existing = winnerByStem.get(stem);
+    if (!existing) {
+      winnerByStem.set(stem, row);
+      continue;
+    }
+    if (isPeerCollisionCatalogId(existing.id) && !isPeerCollisionCatalogId(row.id)) {
+      winnerByStem.set(stem, row);
+    }
+  }
+  const emitted = new Set<string>();
+  const out: T[] = [];
+  for (const row of rows) {
+    const winner = winnerByStem.get(catalogIdStem(row.id));
+    if (!winner || emitted.has(winner.id) || winner.id !== row.id) continue;
+    out.push(winner);
+    emitted.add(winner.id);
+  }
+  return out;
+}
+
 export function catalogAsDiscovered(): DiscoveredModel[] {
   scanAndRegisterGgufs();
   pruneMissingCatalogModels();
   const out: DiscoveredModel[] = [];
-  for (const m of readCatalog().models) {
+  for (const m of preferPrimaryCatalogModels(readCatalog().models)) {
     const resolved = resolveCatalogModel(m.id);
     if (!resolved || !fs.existsSync(resolved.path)) continue;
     const refreshed = refreshCatalogModelMeta(resolved);
