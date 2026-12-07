@@ -156,7 +156,9 @@ export function planExactPath(input: ExactPathPlanInput): ExactPathPlan {
   const modelMaxCtx = resolveModelMaxCtx(
     input.meta.contextLength || undefined,
   );
-  const cpuOnly = Boolean(input.hw.cpuOnly || input.hw.vramBytes <= 0);
+  // Unknown VRAM with a known GPU must not force -ngl 0 — hardware.ts
+  // floors size; still ignore vramBytes<=0 only when cpuOnly is already set.
+  const cpuOnly = Boolean(input.hw.cpuOnly);
   const ctxMode = resolveEngineContextMode();
   const lockContext = input.lockContext === true;
   // Chat warm passes lockContext — never power-grow past the pinned floor.

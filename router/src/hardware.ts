@@ -10,7 +10,7 @@ export type GpuBackend = "cuda" | "vulkan" | "cpu";
 export type HardwareProbe = HardwareSnapshot & {
   backend: GpuBackend;
   gpuName?: string;
-  vramSource?: "nvidia-smi" | "env" | "heuristic" | "none";
+  vramSource?: "nvidia-smi" | "env" | "heuristic" | "device" | "none";
   diskFreeBytes?: number;
   vramFreeBytes?: number;
 };
@@ -54,6 +54,13 @@ function heuristicVram(gpuName: string): number {
   if (/3060|4060/.test(n)) return 8 * 1024 ** 3;
   if (/1660|1650|1050/.test(n)) return 6 * 1024 ** 3;
   return 0; /* unknown — do not invent 24GB */
+}
+
+/** Floor when a discrete GPU is present but size is unknown (never treat as CPU). */
+const UNKNOWN_GPU_VRAM_FLOOR = 8 * 1024 ** 3;
+
+function ensureVramFloor(vramBytes: number): number {
+  return vramBytes > 0 ? vramBytes : UNKNOWN_GPU_VRAM_FLOOR;
 }
 
 export function probeHardware(): HardwareProbe {
@@ -103,6 +110,10 @@ function probeHardwareUncached(): HardwareProbe {
   if (envVram > 0) {
     vramBytes = envVram * 1024 ** 3;
     vramSource = "env";
+    // Host inject means a GPU was already detected by Yodia — never CPU-only.
+    cpuOnly = false;
+    backend = "cuda";
+    gpuName = (process.env.YSR_GPU_NAME || "").trim() || "Host GPU";
   }
 
   try {
@@ -123,16 +134,41 @@ function probeHardwareUncached(): HardwareProbe {
       }
       backend = "cuda";
       cpuOnly = false;
+    } else if (gpuName) {
+      // Name without size — still CUDA, floor VRAM (never cpuOnly).
+      backend = "cuda";
+      cpuOnly = false;
+      if (vramSource !== "env" && !(vramBytes > 0)) {
+        const h = heuristicVram(gpuName);
+        vramBytes = h > 0 ? h : UNKNOWN_GPU_VRAM_FLOOR;
+        vramSource = h > 0 ? "heuristic" : "device";
+      }
     }
     if (Number.isFinite(freeMb) && freeMb > 0) {
       vramFreeBytes = freeMb * 1024 * 1024;
-      /* Env VRAM cap must also clamp free (bench / hybrid sim). */
       if (vramSource === "env" && vramBytes > 0) {
         vramFreeBytes = Math.min(vramFreeBytes, vramBytes);
       }
     }
   } catch {
-    /* try vulkan */
+    /* try device nodes / vulkan */
+  }
+
+  // Match Yodia PcSpecs: /dev/nvidia0 means NVIDIA even when smi is broken.
+  if (cpuOnly) {
+    try {
+      if (fs.existsSync("/dev/nvidia0")) {
+        backend = "cuda";
+        cpuOnly = false;
+        gpuName = gpuName || "NVIDIA GPU";
+        if (vramSource !== "env" && !(vramBytes > 0)) {
+          vramBytes = UNKNOWN_GPU_VRAM_FLOOR;
+          vramSource = "device";
+        }
+      }
+    } catch {
+      /* ignore */
+    }
   }
 
   if (cpuOnly) {
@@ -149,7 +185,7 @@ function probeHardwareUncached(): HardwareProbe {
         backend = "vulkan";
         cpuOnly = false;
         gpuName = nameM?.[1]?.trim() || "Vulkan GPU";
-        if (vramSource !== "env" && vramSource !== "nvidia-smi") {
+        if (vramSource !== "env" && vramSource !== "nvidia-smi" && !(vramBytes > 0)) {
           const h = heuristicVram(gpuName);
           if (h > 0) {
             vramBytes = h;
@@ -158,14 +194,39 @@ function probeHardwareUncached(): HardwareProbe {
             vramBytes = envVram * 1024 ** 3;
             vramSource = "env";
           } else {
-            vramBytes = 8 * 1024 ** 3;
+            vramBytes = UNKNOWN_GPU_VRAM_FLOOR;
             vramSource = "heuristic";
           }
         }
       }
     } catch {
+      /* try DRM */
+    }
+  }
+
+  // DRM render / card — last resort before CPU-only (align with Yodia system.rs).
+  if (cpuOnly) {
+    try {
+      if (
+        fs.existsSync("/dev/dri/renderD128") ||
+        fs.existsSync("/dev/dri/card0")
+      ) {
+        backend = "vulkan";
+        cpuOnly = false;
+        gpuName = gpuName || "GPU (DRI)";
+        if (vramSource !== "env" && !(vramBytes > 0)) {
+          vramBytes = UNKNOWN_GPU_VRAM_FLOOR;
+          vramSource = "device";
+        }
+      }
+    } catch {
       /* CPU only */
     }
+  }
+
+  if (!cpuOnly && !(vramBytes > 0)) {
+    vramBytes = ensureVramFloor(vramBytes);
+    if (vramSource === "none") vramSource = "device";
   }
 
   return {

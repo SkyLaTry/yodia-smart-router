@@ -110,7 +110,7 @@ export function planOffloadPack(opts: {
   });
   const fitless = opts.weightBytes > ramBudget + Math.max(0, opts.hw.vramBytes);
 
-  if (mode === "cpu" || opts.hw.cpuOnly || opts.hw.vramBytes <= 0) {
+  if (mode === "cpu" || opts.hw.cpuOnly) {
     return {
       mode: mode === "cpu" ? "cpu" : "auto",
       contextSize,

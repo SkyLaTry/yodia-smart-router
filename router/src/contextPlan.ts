@@ -296,7 +296,7 @@ export function planBestContext(opts: {
   const reserve = Math.max(0, opts.reserveBytes ?? 0);
   const scratch = grow ? scratchReserveBytes() : 0;
 
-  if (opts.hw.cpuOnly || opts.hw.vramBytes <= 0) {
+  if (opts.hw.cpuOnly) {
     const ram = opts.hw.ramBytes;
     const weight = Math.max(0, opts.weightBytes);
     const kvBudget = Math.max(

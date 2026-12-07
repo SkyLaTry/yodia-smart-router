@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-07
+
+### Fixed
+- **GPU probe never CPU-only on host inject / device nodes:** honor `YSR_VRAM_GB` + `YSR_GPU_NAME` as CUDA; detect `/dev/nvidia0` and DRM render/card when nvidia-smi/vulkaninfo miss; unknown discrete GPU gets an 8 GiB VRAM floor (`vramSource: device`) so ExactPath does not plan `-ngl 0`.
+
 ## [0.1.9] - 2026-11-28
 
 ### Fixed

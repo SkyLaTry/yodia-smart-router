@@ -37,7 +37,7 @@ export function hardwareTier(
   vramBytes: number,
   cpuOnly?: boolean,
 ): HardwareTier {
-  if (cpuOnly || vramBytes <= 0) return "cpu";
+  if (cpuOnly) return "cpu";
   const gib = vramBytes / 1024 ** 3;
   if (gib < 10) return "low";
   if (gib < 20) return "mid";
@@ -66,7 +66,7 @@ export function defaultEngineLaunch(
   opts?: { computeMode?: "auto" | "gpu" | "hybrid" | "cpu" },
 ): EngineLaunchOpts {
   const mode = opts?.computeMode || "auto";
-  const cpuMode = mode === "cpu" || vramBytes <= 0;
+  const cpuMode = mode === "cpu";
   const gib = vramBytes / 1024 ** 3;
   let batchSize = 512;
   let ubatchSize = 128;
