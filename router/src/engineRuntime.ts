@@ -1289,9 +1289,9 @@ export async function ensureEngineModel(
 
   const caps = probeEngineBinaryCaps(binary);
   // context_size from Yodia is the job/harness *floor*. ExactPath power-grows
-  // to VRAM/model max then applies 10% unused-window headroom (never razor-edge
-  // 262k; never the old flat −30k). lockContext stays off so chat warm uses the
-  // same smart max path as LMS/Ollama/Ornith.
+  // into the soft mid-ladder window (131k–174k by default; YSR_CTX_SOFT_TARGET)
+  // with max GPU layers + RAM spill — not razor 262k and not a 65k lock.
+  // lockContext stays off so chat warm uses the same smart path as LMS/Ornith.
   const exact = planExactPath({
     meta,
     weightBytes,

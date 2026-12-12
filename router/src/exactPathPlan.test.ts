@@ -88,7 +88,8 @@ test("dense small model: full GPU + large ctx on 24 GiB", () => {
   });
   assert.equal(p.modelMaxCtx, 262_144);
   assert.ok(p.contextSize >= 131_072, `ctx=${p.contextSize}`);
-  assert.ok(p.contextSize <= 262_144);
+  // Soft power ceiling (default 174k) — not razor model-max.
+  assert.ok(p.contextSize <= 174_763 + 512, `ctx=${p.contextSize}`);
   assert.equal(p.nGpuLayers, p.nLayers);
   assert.equal(p.expertsSpilled, false);
   assert.equal(p.moeCacheMiB, 0);
@@ -239,14 +240,16 @@ test("two different model max windows produce different fingerprints", () => {
   });
   assert.notEqual(a.fingerprint, b.fingerprint);
   assert.equal(a.contextSize, 65_536);
+  // Soft ceiling 174763 + 10% unused spare (not razor 262k).
+  const soft = 174_763;
   assert.equal(
     b.contextSize,
-    262_144 - Math.floor((262_144 - 65_536) * 0.1),
+    soft - Math.floor((soft - 65_536) * 0.1),
   );
 });
 
-test("contended free VRAM shrinks ctx instead of power-growing into RAM dump", () => {
-  // 16 GiB weights + ~18 GiB free: unbounded grow leaves too little for weights.
+test("contended free VRAM keeps soft mid-ladder (not 65k floor, not 262k)", () => {
+  // 16 GiB weights + ~18 GiB free: soft ceiling + hybrid spill, not harness lock.
   // Fake census tensors are tiny — residency uses meta.bytes / KV math, not placement.
   const meta = fakeMeta({
     path: "/qwen-27b.gguf",
@@ -267,10 +270,13 @@ test("contended free VRAM shrinks ctx instead of power-growing into RAM dump", (
     placementEnabled: false,
   });
   assert.ok(
-    p.contextSize >= 65_536 && p.contextSize < 180_000,
-    `ctx should shrink for GPU residency, got ${p.contextSize}`,
+    p.contextSize >= 100_000 && p.contextSize <= 174_763 + 512,
+    `ctx should be soft mid-ladder, got ${p.contextSize}`,
   );
-  // Without residency pressure, the same host may plan a larger window.
+  assert.ok(
+    p.contextSize > 65_536 + 512,
+    `must not lock to 65k, got ${p.contextSize}`,
+  );
   const grown = planExactPath({
     meta,
     weightBytes: meta.bytes,
@@ -280,8 +286,12 @@ test("contended free VRAM shrinks ctx instead of power-growing into RAM dump", (
     placementEnabled: false,
   });
   assert.ok(
-    p.contextSize <= grown.contextSize,
-    `contended ctx ${p.contextSize} should be ≤ roomy ${grown.contextSize}`,
+    grown.contextSize >= 100_000,
+    `roomy host should reach ~120k+ soft window, got ${grown.contextSize}`,
+  );
+  assert.ok(
+    grown.contextSize <= 174_763 + 512,
+    `roomy host must stay under soft ceiling, got ${grown.contextSize}`,
   );
 });
 

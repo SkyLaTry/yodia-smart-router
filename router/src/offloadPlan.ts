@@ -14,7 +14,7 @@ import {
   planBestContext,
   CONTEXT_BUCKETS,
   resolveBytesPerToken,
-  VRAM_HEADROOM_BYTES,
+  resolveVramHeadroomBytes,
 } from "./contextPlan.js";
 import type { HardwareSnapshot } from "./loadPlanner.js";
 import { usableHostRamForWeights } from "./ramBudget.js";
@@ -136,7 +136,7 @@ export function planOffloadPack(opts: {
       : vramTotal;
   const vramUsable = Math.max(
     0,
-    Math.min(vramFree, vramTotal) - VRAM_HEADROOM_BYTES - reserve,
+    Math.min(vramFree, vramTotal) - resolveVramHeadroomBytes() - reserve,
   );
   const weightBudget = Math.max(0, vramUsable - kvNeeded);
   const perLayer = layerWeightBytes(opts.weightBytes, nLayers);

@@ -11,7 +11,8 @@ import {
   MID_CTX_LADDER_TARGET,
   resolveEngineContextMode,
   resolveModelMaxCtx,
-  VRAM_HEADROOM_BYTES,
+  resolveSoftCtxPowerCeiling,
+  resolveVramHeadroomBytes,
 } from "./contextPlan.js";
 import {
   kvBytesPerToken,
@@ -212,7 +213,7 @@ export function planExactPath(input: ExactPathPlanInput): ExactPathPlan {
       mmprojBytes + (allowSpec && draftOk ? draftBytes : 0);
     const vramUsable = Math.max(
       0,
-      Math.min(vramFree, vramTotal) - VRAM_HEADROOM_BYTES - reserve,
+      Math.min(vramFree, vramTotal) - resolveVramHeadroomBytes() - reserve,
     );
     const weightBudget = Math.max(0, vramUsable - kvNeeded);
     const perLayer = Math.max(
@@ -252,75 +253,85 @@ export function planExactPath(input: ExactPathPlanInput): ExactPathPlan {
   const weightBudget = Math.max(
     0,
     Math.min(input.hw.vramFreeBytes || input.hw.vramBytes, input.hw.vramBytes) -
-      VRAM_HEADROOM_BYTES -
+      resolveVramHeadroomBytes() -
       vramReserve -
       kvBytes,
   );
 
   /*
-   * CUDA/Vulkan hosts: shrink KV when weight spill would kill decode speed.
-   * Contended free VRAM + power-grown context otherwise yields `-ngl N` + nearly
-   * all `-ot *=CPU` at ~1 tok/s — chat "timeouts" while doctor still says cuda.
-   *
-   * Balance (not floor-or-bust): keep ≥ YSR_PREFER_GPU_WEIGHT_RATIO (default
-   * 0.85) of weights on GPU, preferring the mid ladder (131k) over clamping to
-   * the 65k harness floor when light hybrid still fits. Full-GPU max wins when
-   * it already reaches the soft target.
+   * Soft power window (not floor-or-bust, not model-max):
+   *   - Prefer mid ladder (131k) … soft ceiling (174k by default).
+   *   - Keep ≥ YSR_PREFER_GPU_WEIGHT_RATIO (default 0.6) of weights on GPU;
+   *     spill the rest to RAM under that locked soft ctx.
+   *   - Never re-enter with lockContext:true — that collapsed hybrid ~242k
+   *     plans down to the 65k harness floor (gpu_full 65k/85k).
+   * Disable with YSR_PREFER_GPU_RESIDENCY=0 (keep planBestContext as-is).
    */
   if (
     !cpuOnly &&
     plan.computeMode !== "cpu" &&
-    process.env.YSR_PREFER_GPU_RESIDENCY !== "0" &&
-    plan.contextSize > jobFloor
+    !lockContext &&
+    process.env.YSR_PREFER_GPU_RESIDENCY !== "0"
   ) {
-    const ratioRaw = Number(process.env.YSR_PREFER_GPU_WEIGHT_RATIO || 0.85);
+    const ratioRaw = Number(process.env.YSR_PREFER_GPU_WEIGHT_RATIO || 0.6);
     const minGpuRatio = Math.min(
       1,
-      Math.max(0.5, Number.isFinite(ratioRaw) ? ratioRaw : 0.85),
+      Math.max(0.4, Number.isFinite(ratioRaw) ? ratioRaw : 0.6),
     );
     const minGpuBytes = input.weightBytes * minGpuRatio;
-    if (weightBudget < minGpuBytes) {
-      const vramTotal = input.hw.vramBytes;
-      const vramFree =
-        input.hw.vramFreeBytes && input.hw.vramFreeBytes > 0
-          ? input.hw.vramFreeBytes
-          : vramTotal;
-      const vramUsable = Math.max(
-        0,
-        Math.min(vramFree, vramTotal) - VRAM_HEADROOM_BYTES - vramReserve,
+    const softCeiling = resolveSoftCtxPowerCeiling(modelMaxCtx);
+    const softFloor = Math.min(
+      softCeiling,
+      Math.max(jobFloor, MID_CTX_LADDER_TARGET),
+    );
+    const vramTotal = input.hw.vramBytes;
+    const vramFree =
+      input.hw.vramFreeBytes && input.hw.vramFreeBytes > 0
+        ? input.hw.vramFreeBytes
+        : vramTotal;
+    const vramUsable = Math.max(
+      0,
+      Math.min(vramFree, vramTotal) -
+        resolveVramHeadroomBytes() -
+        vramReserve,
+    );
+    const ctxForGpuBytes = (gpuBytes: number): number => {
+      const kvRoom = vramUsable - gpuBytes;
+      if (kvRoom <= 0) return jobFloor;
+      return Math.max(
+        jobFloor,
+        Math.min(
+          softCeiling,
+          Math.floor(kvRoom / effectiveBytesPerToken),
+        ),
       );
-      const softTarget = Math.max(jobFloor, MID_CTX_LADDER_TARGET);
-      const ctxForGpuBytes = (gpuBytes: number): number => {
-        const kvRoom = vramUsable - gpuBytes;
-        if (kvRoom <= 0) return jobFloor;
-        return Math.max(
-          jobFloor,
-          Math.min(
-            plan.contextSize - 1,
-            Math.floor(kvRoom / effectiveBytesPerToken),
-          ),
-        );
-      };
-      const fullGpuMaxCtx = ctxForGpuBytes(input.weightBytes);
-      const balancedMaxCtx = ctxForGpuBytes(minGpuBytes);
-      // Prefer full GPU when it already hits the soft mid ladder; else keep the
-      // largest ctx that still meets the min GPU-weight ratio.
-      let nextCap =
-        fullGpuMaxCtx >= softTarget ? fullGpuMaxCtx : balancedMaxCtx;
-      if (nextCap < softTarget && balancedMaxCtx >= softTarget) {
-        nextCap = softTarget;
-      }
-      nextCap = Math.max(jobFloor, Math.min(plan.contextSize - 1, nextCap));
-      const alreadyCapped =
-        Boolean(input.ctxCap && input.ctxCap > 0 && input.ctxCap <= nextCap);
-      if (!alreadyCapped && nextCap < plan.contextSize) {
-        return planExactPath({
-          ...input,
-          ctxCap: nextCap,
-          lockContext: true,
-          jobFloorCtx: Math.min(jobFloor, nextCap),
-        });
-      }
+    };
+    const fullGpuMaxCtx = ctxForGpuBytes(input.weightBytes);
+    const balancedMaxCtx = ctxForGpuBytes(minGpuBytes);
+    let nextCap = Math.min(
+      softCeiling,
+      Math.max(fullGpuMaxCtx, balancedMaxCtx),
+    );
+    if (nextCap < softFloor && balancedMaxCtx >= softFloor) {
+      nextCap = softFloor;
+    } else if (nextCap < softFloor && fullGpuMaxCtx >= softFloor) {
+      nextCap = softFloor;
+    }
+    nextCap = Math.max(jobFloor, Math.min(softCeiling, nextCap));
+    const alreadySoft =
+      Boolean(input.ctxCap && input.ctxCap > 0) &&
+      input.ctxCap! <= softCeiling + 1;
+    const needsSoftCap = plan.contextSize > softCeiling + 512;
+    const needsLift =
+      plan.contextSize + 512 < softFloor && nextCap >= softFloor;
+    if (!alreadySoft && (needsSoftCap || needsLift) && nextCap !== plan.contextSize) {
+      return planExactPath({
+        ...input,
+        ctxCap: nextCap,
+        // Keep power-grow under ctxCap — do not lock to harness floor.
+        lockContext: false,
+        jobFloorCtx: jobFloor,
+      });
     }
   }
 

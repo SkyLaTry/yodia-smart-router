@@ -123,7 +123,7 @@ test("jobFloor above 65k still grows toward model max under VRAM", () => {
   });
 });
 
-test("Bonsai-class hybrid applies 10% unused-window headroom off full 262k on 24 GiB", () => {
+test("Bonsai-class applies 10% unused-window headroom under soft ceiling on 24 GiB", () => {
   withCtxEnv(undefined, () => {
     withHeadroomEnv(undefined, () => {
       const plan = planBestContext({
@@ -133,12 +133,15 @@ test("Bonsai-class hybrid applies 10% unused-window headroom off full 262k on 24
         jobFloorCtx: HARNESS_CTX_FLOOR,
         bytesPerToken: 34735,
       });
-      const unused = 262144 - HARNESS_CTX_FLOOR;
+      // Soft ceiling 174763 — not razor 262k; then 10% unused spare.
+      const soft = 174_763;
+      const unused = soft - HARNESS_CTX_FLOOR;
       assert.equal(
         plan.contextSize,
-        262144 - Math.floor(unused * DEFAULT_CTX_FIT_HEADROOM_RATIO),
+        soft - Math.floor(unused * DEFAULT_CTX_FIT_HEADROOM_RATIO),
       );
-      assert.ok(plan.vramCap >= 262144);
+      assert.ok(plan.contextSize >= 131_072);
+      assert.ok(plan.vramCap >= soft);
     });
   });
 });
@@ -184,14 +187,12 @@ test("missing modelMaxCtx does not invent 131k — leaves open for VRAM", () => 
         bytesPerToken: 34735,
       });
       assert.ok(plan.modelMax > 131072, `modelMax=${plan.modelMax}`);
-      // Open ceiling + VRAM fit can exceed 262k; still apply 10% unused spare.
-      const spare262 = Math.floor(
-        (262144 - HARNESS_CTX_FLOOR) * DEFAULT_CTX_FIT_HEADROOM_RATIO,
+      // Soft power ceiling still applies on open modelMax; 10% unused spare.
+      const soft = 174_763;
+      const spareSoft = Math.floor(
+        (soft - HARNESS_CTX_FLOOR) * DEFAULT_CTX_FIT_HEADROOM_RATIO,
       );
-      assert.ok(
-        plan.contextSize >= 262144 - spare262,
-        `ctx=${plan.contextSize}`,
-      );
+      assert.equal(plan.contextSize, soft - spareSoft);
       withHeadroomEnv("0", () => {
         const raw = planBestContext({
           modelMaxCtx: 0,
@@ -199,10 +200,8 @@ test("missing modelMaxCtx does not invent 131k — leaves open for VRAM", () => 
           hw: gpu24,
           bytesPerToken: 34735,
         });
-        const spare = Math.floor(
-          (raw.contextSize - HARNESS_CTX_FLOOR) * DEFAULT_CTX_FIT_HEADROOM_RATIO,
-        );
-        assert.equal(plan.contextSize, raw.contextSize - spare);
+        // Absolute token headroom disabled — still soft-capped.
+        assert.equal(raw.contextSize, soft);
       });
     });
   });

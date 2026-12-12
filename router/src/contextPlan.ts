@@ -9,6 +9,7 @@ import type { HardwareSnapshot } from "./loadPlanner.js";
 import {
   maxContextWithRamSpill,
   MID_CTX_LADDER_TARGET,
+  SOFT_CTX_POWER_CEILING,
   usableHostRamForWeights,
 } from "./ramBudget.js";
 
@@ -22,7 +23,32 @@ export const CONTEXT_BUCKETS = [
   218_453, 262_144, 524_288, 1_048_576,
 ] as const;
 
-export { MID_CTX_LADDER_TARGET, usableHostRamForWeights };
+export {
+  MID_CTX_LADDER_TARGET,
+  SOFT_CTX_POWER_CEILING,
+  usableHostRamForWeights,
+};
+
+/**
+ * Soft power ceiling for ExactPath context growth.
+ * Default {@link SOFT_CTX_POWER_CEILING} (174 763). `YSR_CTX_SOFT_TARGET=0|max|full`
+ * disables the soft cap (model max / hardCap only). Numeric env = token ceiling.
+ */
+export function resolveSoftCtxPowerCeiling(
+  modelMax: number,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const cap = Math.max(1, Math.floor(modelMax));
+  const raw = (env.YSR_CTX_SOFT_TARGET || "").trim().toLowerCase();
+  if (raw === "0" || raw === "max" || raw === "full" || raw === "off") {
+    return cap;
+  }
+  if (raw) {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > 0) return Math.min(cap, Math.floor(n));
+  }
+  return Math.min(cap, SOFT_CTX_POWER_CEILING);
+}
 
 /** Open ceiling when GGUF omits context_length — never invent a mid-tier like 131k. */
 export const OPEN_MODEL_CTX_MAX = CONTEXT_BUCKETS[CONTEXT_BUCKETS.length - 1]!;
@@ -63,8 +89,26 @@ export function resolveBytesPerToken(exact?: number | null): number {
   return FALLBACK_BYTES_PER_TOKEN;
 }
 
-/** Always leave this much VRAM free for the driver / fragmentation. */
-export const VRAM_HEADROOM_BYTES = 1024 * 1024 * 1024;
+/**
+ * Driver / fragmentation pad on top of probed free VRAM.
+ * Default **512 MiB** — 24 GiB cards that stably hold ~22 GiB of weights+KV+mmproj
+ * should not lose another full GiB here (old 1 GiB pad crushed mid-ladder plans).
+ * Override: `YSR_VRAM_HEADROOM_MIB`.
+ */
+export const VRAM_HEADROOM_BYTES = 512 * 1024 * 1024;
+
+/** Resolve VRAM headroom (bytes), honoring `YSR_VRAM_HEADROOM_MIB`. */
+export function resolveVramHeadroomBytes(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  if (Object.prototype.hasOwnProperty.call(env, "YSR_VRAM_HEADROOM_MIB")) {
+    const mib = Number(env.YSR_VRAM_HEADROOM_MIB);
+    if (Number.isFinite(mib) && mib >= 0) {
+      return Math.floor(mib * 1024 * 1024);
+    }
+  }
+  return VRAM_HEADROOM_BYTES;
+}
 
 /**
  * Spare of the unused window (planned − harness/job floor) after bucket snap.
@@ -143,11 +187,12 @@ export function shouldReloadEngineForContext(
  * Decode/prefill CUDA scratch reserved before filling leftover VRAM with KV.
  * Keeps `-b/-ub` from collapsing on max-fit context. Override with
  * `YSR_SCRATCH_RESERVE_MIB` (0 disables). Default matches the smallest
- * `fitScratch` decode step (256/64 ubatch) so planning does not over-reserve.
+ * `fitScratch` decode step (**64** ubatch ≈ 1.125 GiB) — the old 256-ubatch
+ * reserve (2.25 GiB) over-reserved and forced 65k/85k full-GPU packs.
  */
 import { scratchBytesFor } from "./engineLaunch.js";
 
-const PLAN_SCRATCH_UBATCH = 256;
+const PLAN_SCRATCH_UBATCH = 64;
 
 export function scratchReserveBytes(
   env: NodeJS.ProcessEnv = process.env,
@@ -297,6 +342,7 @@ export function planBestContext(opts: {
   const scratch = grow ? scratchReserveBytes() : 0;
 
   if (opts.hw.cpuOnly) {
+    const softCeiling = resolveSoftCtxPowerCeiling(hardCap);
     const ram = opts.hw.ramBytes;
     const weight = Math.max(0, opts.weightBytes);
     const kvBudget = Math.max(
@@ -308,15 +354,16 @@ export function planBestContext(opts: {
       grow,
       neverBelow,
       prefer,
-      hardCap,
-      deviceCap: ramCap,
+      hardCap: softCeiling,
+      deviceCap: Math.min(ramCap, softCeiling),
     });
-    const snapped = snapContextBucket(target, hardCap);
-    // Locked floors (chat warm) must not lose 30k fit-headroom — that only
+    const snapped = snapContextBucket(target, softCeiling);
+    // Locked floors (chat warm) must not lose fit-headroom — that only
     // applies when power-growing toward VRAM/model max.
-    const ctx = grow
+    let ctx = grow
       ? applyCtxFitHeadroom(snapped, neverBelow)
       : Math.max(neverBelow, snapped);
+    if (grow) ctx = Math.min(softCeiling, Math.max(neverBelow, ctx));
     return {
       contextSize: ctx,
       modelMax,
@@ -327,6 +374,13 @@ export function planBestContext(opts: {
     };
   }
 
+  const vramHeadroom = resolveVramHeadroomBytes();
+  /* Soft ceiling only for uncapped power grow. Explicit ctxCap (health
+   * step-down / ExactPath soft re-entry) already set hardCap — honor it. */
+  const softCeiling =
+    opts.ctxCap && opts.ctxCap > 0
+      ? hardCap
+      : resolveSoftCtxPowerCeiling(hardCap);
   const vramTotal = opts.hw.vramBytes;
   const vramFree =
     opts.hw.vramFreeBytes && opts.hw.vramFreeBytes > 0
@@ -334,7 +388,7 @@ export function planBestContext(opts: {
       : Math.max(0, vramTotal - opts.weightBytes);
   const vramUsable = Math.max(
     0,
-    Math.min(vramFree, vramTotal) - VRAM_HEADROOM_BYTES - reserve - scratch,
+    Math.min(vramFree, vramTotal) - vramHeadroom - reserve - scratch,
   );
   const weightsFitGpu = opts.weightBytes <= vramUsable;
 
@@ -357,7 +411,10 @@ export function planBestContext(opts: {
     });
     const raw = spillCtx ?? neverBelow;
     const snapped = snapContextBucket(raw, hardCap);
-    const preferMid = Math.min(hardCap, Math.max(neverBelow, MID_CTX_LADDER_TARGET));
+    const preferMid = Math.min(
+      softCeiling,
+      Math.max(neverBelow, MID_CTX_LADDER_TARGET),
+    );
     /* Prefer at least mid-ladder when spill math allows it. */
     const boosted =
       snapped < preferMid &&
@@ -367,7 +424,7 @@ export function planBestContext(opts: {
         ramBudgetBytes: ramBudget,
         bytesPerToken: bpt,
         nParallel,
-        hardCap,
+        hardCap: softCeiling,
         floor: preferMid,
         buckets: CONTEXT_BUCKETS,
       }) != null
@@ -376,10 +433,12 @@ export function planBestContext(opts: {
     /* Once mid-ladder is reachable, do not let fit-headroom drop below it. */
     const headroomFloor =
       boosted >= preferMid ? preferMid : neverBelow;
-    const ctx = applyCtxFitHeadroom(
+    let ctx = applyCtxFitHeadroom(
       Math.max(neverBelow, boosted),
       headroomFloor,
     );
+    if (grow) ctx = Math.min(ctx, softCeiling);
+    ctx = Math.max(neverBelow, ctx);
     return {
       contextSize: ctx,
       modelMax,
@@ -390,34 +449,84 @@ export function planBestContext(opts: {
     };
   }
 
+  // LM Studio-style: even when the model fits on GPU, consider spilling some
+  // weights to RAM to buy a bigger context window — but stay under softCeiling.
   const afterWeights = Math.max(
     0,
     Math.min(vramFree, vramTotal - Math.min(opts.weightBytes, vramTotal)),
   );
   const kvBudget = Math.max(
     0,
-    afterWeights - VRAM_HEADROOM_BYTES - reserve - scratch,
+    afterWeights - vramHeadroom - reserve - scratch,
   );
   const vramCap = Math.max(2_048, Math.floor(kvBudget / bpt / nParallel));
 
-  const target = pickContextTarget({
+  // Also check if spilling some weights to RAM would allow more context
+  let hybridCtx = 0;
+  if (grow) {
+    const ramBudget = usableHostRamForWeights({
+      ramAvailableBytes: opts.hw.ramBytes,
+      ramTotalBytes: opts.hw.ramTotalBytes,
+    });
+    const spillResult = maxContextWithRamSpill({
+      weightBytes: opts.weightBytes,
+      vramUsableBytes: vramUsable,
+      ramBudgetBytes: ramBudget,
+      bytesPerToken: bpt,
+      nParallel,
+      hardCap: softCeiling,
+      floor: neverBelow,
+      buckets: CONTEXT_BUCKETS,
+    });
+    if (spillResult) {
+      const spillSnapped = snapContextBucket(spillResult, softCeiling);
+      hybridCtx = applyCtxFitHeadroom(spillSnapped, neverBelow);
+      hybridCtx = Math.min(softCeiling, Math.max(neverBelow, hybridCtx));
+    }
+  }
+
+  // Pick the bigger context: full-GPU vs hybrid (both soft-capped).
+  const fullGpuTarget = pickContextTarget({
     grow,
     neverBelow,
     prefer,
-    hardCap,
-    deviceCap: vramCap,
+    hardCap: softCeiling,
+    deviceCap: Math.min(vramCap, softCeiling),
   });
+  const fullGpuSnapped = snapContextBucket(fullGpuTarget, softCeiling);
+  let fullGpuCtx = grow
+    ? applyCtxFitHeadroom(fullGpuSnapped, neverBelow)
+    : Math.max(neverBelow, fullGpuSnapped);
+  if (grow) fullGpuCtx = Math.min(softCeiling, fullGpuCtx);
 
-  const snapped = snapContextBucket(target, hardCap);
-  const ctx = grow
-    ? applyCtxFitHeadroom(snapped, neverBelow)
-    : Math.max(neverBelow, snapped);
+  const preferMid = Math.min(
+    softCeiling,
+    Math.max(neverBelow, MID_CTX_LADDER_TARGET),
+  );
+  /* When hybrid can reach mid-ladder but full-GPU cannot, take hybrid so we
+   * do not settle on ~85k full-GPU when 131k–174k with layer spill fits. */
+  let ctx: number;
+  let useHybrid: boolean;
+  if (hybridCtx >= preferMid && fullGpuCtx < preferMid) {
+    ctx = hybridCtx;
+    useHybrid = true;
+  } else if (hybridCtx > fullGpuCtx) {
+    ctx = hybridCtx;
+    useHybrid = true;
+  } else {
+    ctx = fullGpuCtx;
+    useHybrid = false;
+  }
+  if (grow) ctx = Math.min(softCeiling, Math.max(neverBelow, ctx));
+
   return {
     contextSize: ctx,
     modelMax,
-    vramCap,
+    vramCap: useHybrid
+      ? Math.max(2_048, Math.floor(vramUsable / bpt / nParallel))
+      : vramCap,
     harnessFloor: neverBelow,
-    source: grow ? "vram_budget" : "power_floor",
+    source: useHybrid ? "ram_spill_budget" : grow ? "vram_budget" : "power_floor",
     bytesPerToken: bpt,
   };
 }

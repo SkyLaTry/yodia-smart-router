@@ -13,7 +13,16 @@
  *   YSR_RAM_WEIGHT_AVAIL_CAP      fraction of MemAvailable cap (default 0.90)
  *   YSR_RAM_STRESS_RATIO          available/total below → stressed (default 0.40)
  */
+/** Preferred soft floor when hybrid/full-GPU physics allow (≥ harness 65k). */
 export const MID_CTX_LADDER_TARGET = 131_072;
+
+/**
+ * Default power soft ceiling (CONTEXT_BUCKETS rung). Stops ExactPath from
+ * razor-loading model-max (~262k) on day-one; still above mid ladder so long
+ * agent turns avoid premature compaction. Override with YSR_CTX_SOFT_TARGET
+ * (tokens), or `0`/`max`/`full` for model-max.
+ */
+export const SOFT_CTX_POWER_CEILING = 174_763;
 
 export type RamBudgetInput = {
   /** MemAvailable (or best free estimate). */
