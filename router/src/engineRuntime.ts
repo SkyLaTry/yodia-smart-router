@@ -34,7 +34,10 @@ import {
 } from "./catalog.js";
 import { adoptPeerModelIntoOwnedCache } from "./modelOwnCache.js";
 import { planHierarchyTiers } from "./hierarchyPlan.js";
-import { probeHardware } from "./hardware.js";
+import {
+  probeHardware,
+  probeHardwareForExactPathLoad,
+} from "./hardware.js";
 import { resolveDraftModel } from "./draft.js";
 import {
   prefetchModelFile,
@@ -1224,11 +1227,13 @@ export async function ensureEngineModel(
 
   await stopEngine();
 
-  /* Always re-read GGUF + host — every load is a fresh plan for this model. */
+  /* Always re-read GGUF + host — every load is a fresh plan for this model.
+   * Fresh + reclaim wait: cached/stale free VRAM from the just-killed GPU
+   * resident used to plan `-ngl 0` (all-RAM ≈ 1 tok/s) while the 3090 sat idle. */
   if (model) {
     model = refreshCatalogModelMeta(model);
   }
-  const hw = probeHardware();
+  const hw = await probeHardwareForExactPathLoad();
   const cpuOnly = hw.cpuOnly;
   const weightBytes = fs.statSync(modelPath).size;
   let meta: ReturnType<typeof readGgufMeta>;
@@ -1292,7 +1297,7 @@ export async function ensureEngineModel(
   // into the soft mid-ladder window (131k–174k by default; YSR_CTX_SOFT_TARGET)
   // with max GPU layers + RAM spill — not razor 262k and not a 65k lock.
   // lockContext stays off so chat warm uses the same smart path as LMS/Ornith.
-  const exact = planExactPath({
+  let exact = planExactPath({
     meta,
     weightBytes,
     hw,
@@ -1308,6 +1313,50 @@ export async function ensureEngineModel(
     autoNgram: yeGate.autoNgram,
     binaryCaps: caps,
   });
+
+  /* Last resort: if placement still chose all-CPU but the GGUF + soft KV fit
+   * in card total VRAM, replan with a total-VRAM credit (never ship ngl=0 on a
+   * 24 GiB CUDA host for a ~16 GiB Qwen just because free was poisoned). */
+  if (
+    !cpuOnly &&
+    exact.nGpuLayers <= 0 &&
+    hw.vramBytes > 0 &&
+    process.env.YSR_ALLOW_CPU_WEIGHT_DUMP !== "1"
+  ) {
+    const softKv =
+      Math.min(exact.contextSize || jobFloor, 174_763) * (exact.plan.bytesPerToken || 36 * 1024);
+    const need =
+      weightBytes + mmprojBytes + softKv + 1024 * 1024 * 1024;
+    if (need < hw.vramBytes * 0.95) {
+      const credited = {
+        ...hw,
+        vramFreeBytes: Math.max(
+          hw.vramFreeBytes ?? 0,
+          Math.floor(hw.vramBytes * 0.92),
+        ),
+      };
+      fs.appendFileSync(
+        path.join(ysrHome(), "logs", "engine.log"),
+        `vram-credit: refuse ngl=0 (free=${((hw.vramFreeBytes ?? 0) / 1024 ** 3).toFixed(1)}GiB) — replan with total credit\n`,
+      );
+      exact = planExactPath({
+        meta,
+        weightBytes,
+        hw: credited,
+        jobFloorCtx: jobFloor,
+        lockContext: false,
+        ctxCap: opts?.ctxCap,
+        qualityMode: opts?.qualityMode || "verified",
+        mmprojBytes,
+        draftPath: draftPathCand || null,
+        draftBytes,
+        allowSpec,
+        forceSpec,
+        autoNgram: yeGate.autoNgram,
+        binaryCaps: caps,
+      });
+    }
+  }
 
   let ngl = exact.nGpuLayers;
   const nLayers = exact.nLayers;

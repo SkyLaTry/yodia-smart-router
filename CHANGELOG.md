@@ -2,9 +2,11 @@
 
 ## [Unreleased]
 
-## [0.1.10] - 2026-12-07
+## [0.1.10] - 2026-12-12
 
 ### Fixed
+- **Post-stop VRAM reclaim:** after `stopEngine()`, ExactPath waits for nvidia-smi free to recover and credits total VRAM when free stays poisoned (&lt;45%). Stops reload thrash that planned `-ngl 0` / all-RAM (~1 tok/s) against free≈3 GiB while the dying GPU resident still held the card. Override with `YSR_ALLOW_CPU_WEIGHT_DUMP=1`.
+- **Soft mid-ladder context (not 65k/85k, not razor 262k):** power grow prefers ~131k–174k (`YSR_CTX_SOFT_TARGET`); pack max GPU layers under that window. Tighter margins: 512 MiB VRAM headroom + plan scratch at ubatch 64.
 - **GPU probe never CPU-only on host inject / device nodes:** honor `YSR_VRAM_GB` + `YSR_GPU_NAME` as CUDA; detect `/dev/nvidia0` and DRM render/card when nvidia-smi/vulkaninfo miss; unknown discrete GPU gets an 8 GiB VRAM floor (`vramSource: device`) so ExactPath does not plan `-ngl 0`.
 
 ## [0.1.9] - 2026-11-28

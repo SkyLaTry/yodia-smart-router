@@ -74,6 +74,80 @@ export function probeHardwareFresh(): HardwareProbe {
   return probeHardwareUncached();
 }
 
+/**
+ * Free VRAM fraction of total that counts as "reclaimed enough" after we just
+ * killed ExactPath. Below this, a stale nvidia-smi / 3s probe cache still sees
+ * the dying resident and plans `-ngl 0` (all weights in RAM ≈ 1 tok/s).
+ */
+export const VRAM_RECLAIM_OK_RATIO = 0.45;
+
+/**
+ * When free stays poisoned after stop, plan against this fraction of total VRAM
+ * (driver/desktop reserve) so a CUDA card that can hold the GGUF does not
+ * CPU-dump. Foreign VRAM holders can still OOM — prefer reclaim wait first.
+ */
+export const VRAM_SELF_RELOAD_CREDIT_RATIO = 0.92;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+export function vramFreeLooksReclaimed(hw: HardwareProbe): boolean {
+  if (hw.cpuOnly || !(hw.vramBytes > 0)) return true;
+  const free = hw.vramFreeBytes ?? 0;
+  return free >= hw.vramBytes * VRAM_RECLAIM_OK_RATIO;
+}
+
+/** Credit total VRAM for self-reload planning when free stays poisoned. */
+export function applyVramSelfReloadCredit(hw: HardwareProbe): HardwareProbe {
+  if (hw.cpuOnly || !(hw.vramBytes > 0) || vramFreeLooksReclaimed(hw)) {
+    return hw;
+  }
+  const credited = Math.floor(hw.vramBytes * VRAM_SELF_RELOAD_CREDIT_RATIO);
+  return {
+    ...hw,
+    vramFreeBytes: Math.max(hw.vramFreeBytes ?? 0, credited),
+  };
+}
+
+/**
+ * Probe for ExactPath load planning **after** `stopEngine()`.
+ *
+ * CUDA free memory lags process exit; `probeHardware()` also caches ~3s, so a
+ * reload that stopped a GPU-resident model often plans against free≈3 GiB and
+ * emits `-ngl 0` + full `-ot *=CPU`. Wait for reclaim, then fall back to a
+ * total-VRAM credit when the card is clearly ours to refill.
+ */
+export async function probeHardwareForExactPathLoad(opts?: {
+  /** Max wait for nvidia-smi free to recover (ms). */
+  timeoutMs?: number;
+  /** Poll interval (ms). */
+  pollMs?: number;
+  /**
+   * When true (default), if free stays &lt; {@link VRAM_RECLAIM_OK_RATIO} of
+   * total after the wait, set `vramFreeBytes` to
+   * {@link VRAM_SELF_RELOAD_CREDIT_RATIO} × total for planning.
+   */
+  creditTotalWhenStarved?: boolean;
+}): Promise<HardwareProbe> {
+  const timeoutMs = Math.max(
+    0,
+    Number.isFinite(opts?.timeoutMs) ? Number(opts!.timeoutMs) : 6_000,
+  );
+  const pollMs = Math.max(
+    50,
+    Number.isFinite(opts?.pollMs) ? Number(opts!.pollMs) : 200,
+  );
+  const credit = opts?.creditTotalWhenStarved !== false;
+  const started = Date.now();
+  let best = probeHardwareFresh();
+  while (!vramFreeLooksReclaimed(best) && Date.now() - started < timeoutMs) {
+    await sleepMs(pollMs);
+    best = probeHardwareFresh();
+  }
+  return credit ? applyVramSelfReloadCredit(best) : best;
+}
+
 const HARDWARE_PROBE_TTL_MS = Number(
   process.env.YSR_HW_PROBE_TTL_MS || 3_000,
 );

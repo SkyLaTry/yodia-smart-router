@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { probeHardwareFresh } from "./hardware.js";
+import {
+  applyVramSelfReloadCredit,
+  probeHardwareFresh,
+  VRAM_SELF_RELOAD_CREDIT_RATIO,
+  vramFreeLooksReclaimed,
+} from "./hardware.js";
+import type { HardwareProbe } from "./hardware.js";
 
 test("probeHardware honors YSR_VRAM_GB host inject", () => {
   const prev = process.env.YSR_VRAM_GB;
@@ -33,4 +39,27 @@ test("probeHardware never leaves known GPU with zero VRAM", () => {
     if (prev == null) delete process.env.YSR_VRAM_GB;
     else process.env.YSR_VRAM_GB = prev;
   }
+});
+
+test("applyVramSelfReloadCredit lifts poisoned free after self-stop", () => {
+  const starved: HardwareProbe = {
+    ramBytes: 64 * 1024 ** 3,
+    ramTotalBytes: 64 * 1024 ** 3,
+    vramBytes: 24 * 1024 ** 3,
+    vramFreeBytes: 3 * 1024 ** 3,
+    diskBytes: 500 * 1024 ** 3,
+    cpuOnly: false,
+    backend: "cuda",
+    gpuName: "RTX 3090",
+    vramSource: "nvidia-smi",
+  };
+  assert.equal(vramFreeLooksReclaimed(starved), false);
+  const credited = applyVramSelfReloadCredit(starved);
+  assert.ok(
+    (credited.vramFreeBytes ?? 0) >=
+      starved.vramBytes * VRAM_SELF_RELOAD_CREDIT_RATIO - 1,
+  );
+  assert.equal(vramFreeLooksReclaimed(credited), true);
+  const roomy = { ...starved, vramFreeBytes: 22 * 1024 ** 3 };
+  assert.equal(applyVramSelfReloadCredit(roomy), roomy);
 });
