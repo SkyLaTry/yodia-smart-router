@@ -280,9 +280,13 @@ export function planExactPath(input: ExactPathPlanInput): ExactPathPlan {
     );
     const minGpuBytes = input.weightBytes * minGpuRatio;
     const softCeiling = resolveSoftCtxPowerCeiling(modelMaxCtx);
+    // Soft window never exceeds softCeiling. A model-max jobFloor (e.g. 262k)
+    // must not lift nextCap above the ceiling — that made alreadySoft false
+    // forever and recurse until stack overflow on engine load.
+    const softJobFloor = Math.min(jobFloor, softCeiling);
     const softFloor = Math.min(
       softCeiling,
-      Math.max(jobFloor, MID_CTX_LADDER_TARGET),
+      Math.max(softJobFloor, MID_CTX_LADDER_TARGET),
     );
     const vramTotal = input.hw.vramBytes;
     const vramFree =
@@ -297,9 +301,9 @@ export function planExactPath(input: ExactPathPlanInput): ExactPathPlan {
     );
     const ctxForGpuBytes = (gpuBytes: number): number => {
       const kvRoom = vramUsable - gpuBytes;
-      if (kvRoom <= 0) return jobFloor;
+      if (kvRoom <= 0) return softJobFloor;
       return Math.max(
-        jobFloor,
+        softJobFloor,
         Math.min(
           softCeiling,
           Math.floor(kvRoom / effectiveBytesPerToken),
@@ -317,14 +321,19 @@ export function planExactPath(input: ExactPathPlanInput): ExactPathPlan {
     } else if (nextCap < softFloor && fullGpuMaxCtx >= softFloor) {
       nextCap = softFloor;
     }
-    nextCap = Math.max(jobFloor, Math.min(softCeiling, nextCap));
+    nextCap = Math.max(softJobFloor, Math.min(softCeiling, nextCap));
     const alreadySoft =
       Boolean(input.ctxCap && input.ctxCap > 0) &&
-      input.ctxCap! <= softCeiling + 1;
+      (input.ctxCap! <= softCeiling + 1 || input.ctxCap === nextCap);
     const needsSoftCap = plan.contextSize > softCeiling + 512;
     const needsLift =
       plan.contextSize + 512 < softFloor && nextCap >= softFloor;
-    if (!alreadySoft && (needsSoftCap || needsLift) && nextCap !== plan.contextSize) {
+    if (
+      !alreadySoft &&
+      (needsSoftCap || needsLift) &&
+      nextCap !== plan.contextSize &&
+      nextCap !== input.ctxCap
+    ) {
       return planExactPath({
         ...input,
         ctxCap: nextCap,

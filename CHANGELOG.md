@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-13
+
+### Fixed
+- **Soft residency recurse:** model-max `jobFloor` (e.g. 262k) no longer lifts `nextCap` above the soft ceiling — that infinite-recursed in `planExactPath` and returned HTTP 500 `Maximum call stack size exceeded` on engine load. Clamp via `softJobFloor` + same-cap termination.
+
 ## [0.1.10] - 2026-12-12
 
 ### Fixed

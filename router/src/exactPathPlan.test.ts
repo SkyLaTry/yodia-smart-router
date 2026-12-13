@@ -344,6 +344,35 @@ test("near-empty free VRAM does not claim -ngl N with all-RAM placement", () => 
   assert.equal(p.nGpuLayers, 0);
 });
 
+test("model-max jobFloor (262k) soft-caps without stack overflow", () => {
+  // Yodia may pass context_size = GGUF max as jobFloor with lockContext:false.
+  // Soft residency must clamp under softCeiling — never lift nextCap via
+  // Math.max(jobFloor, …) above the ceiling (infinite recurse → HTTP 500).
+  const meta = fakeMeta({
+    path: "/qwen-262k-floor.gguf",
+    ctx: 262_144,
+    layers: 40,
+    weightBytes: 14 * 1024 ** 3,
+  });
+  const hw = {
+    ...gpu24,
+    vramFreeBytes: 8 * 1024 ** 3,
+  };
+  const p = planExactPath({
+    meta,
+    weightBytes: meta.bytes,
+    hw,
+    jobFloorCtx: 262_144,
+    lockContext: false,
+    placementEnabled: false,
+  });
+  assert.ok(
+    p.contextSize <= 174_763 + 512,
+    `must stay under soft ceiling, got ${p.contextSize}`,
+  );
+  assert.ok(p.contextSize >= 65_536, `ctx too small: ${p.contextSize}`);
+});
+
 test("lockContext pins job floor under power mode (Yodia chat warm)", () => {
   const prev = process.env.YSR_ENGINE_CTX;
   delete process.env.YSR_ENGINE_CTX;
