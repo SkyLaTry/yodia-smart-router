@@ -1,0 +1,61 @@
+# Build / deps
+node_modules/
+dist/
+engine/build/
+engine/build-ye-llama/
+engine/third_party/llama.cpp/
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+
+# Secrets / local env (never commit)
+.env
+.env.*
+!.env.example
+credentials.json
+*.pem
+*.key
+!.github/**
+
+# Models / caches
+*.gguf
+.cache/
+.ye-smoke*
+.ye-bench*
+benches/*.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Local probe / audit / npm scratch (never publish)
+.audit-snap.txt
+.bin-*.txt
+.bonsai-ctx.txt
+.cuda-libs.txt
+.engine-*.txt
+.etest-snap.txt
+.logtail.txt
+.ps.txt
+.ps2.txt
+.tsc-build.txt
+.unit-test.txt
+.ye-*.txt
+docs/_t.md
+docs/_*.tmp.md
+*.log
+/tmp/
+.scratch/
+.bench-report/
+ysr-bench-report/
+
+# Coverage / tooling noise
+coverage/
+.nyc_output/
+*.tsbuildinfo
+
+.directory
