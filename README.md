@@ -100,7 +100,7 @@ VITE_YODIA_SMART_ROUTER_REPO=SkyLaTry/yodia-smart-router
 
 Leave `ENGINE_RELEASE` **unset** to reuse Yodia’s managed `llama-server`. When set, Yodia prefers downloaded `ysr-engine-{os}-{arch}-{accel}.tar.gz` (+ `.sha256`) and falls back to managed binaries if the download fails.
 
-**Engine Release assets** (current: **`v0.1.1`**):
+**Engine Release assets** (current: **`v0.1.11`**):
 
 | OS | Artifacts |
 |----|-----------|
