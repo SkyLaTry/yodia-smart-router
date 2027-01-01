@@ -24,8 +24,8 @@ Do **not** include real API keys, tokens, or personal data — use redacted test
 ## Scope
 
 This repository is the **Yodia Smart Router / Engine** (Apache-2.0), not the Yodia desktop.
-Desktop security reports belong on [`SkyLaTry/Yodia`](https://github.com/SkyLaTry/Yodia) /
-[`SkyLaTry/yodia-dev`](https://github.com/SkyLaTry/yodia-dev).
+Desktop security reports belong on [`SkyLaTry/Yodia`](https://github.com/SkyLaTry/Yodia)
+(Security tab → “Report a vulnerability”) or email [support@yodia.org](mailto:support@yodia.org).
 
 Default bind is **loopback** `:18765` (OpenAI-compat) with ExactPath on UDS (Linux/macOS) or localhost TCP.
 There is **no auth** on the local proxy by default — treat it as a trusted machine service.

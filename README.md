@@ -30,7 +30,7 @@ Install into Hermes, OpenClaw, OpenCode, Claude Code, Pi, Prime Agent, or **EVO-
 | Related | Role |
 |---------|------|
 | [Yodia](https://github.com/SkyLaTry/Yodia) | Desktop installers + auto-update |
-| [yodia-dev](https://github.com/SkyLaTry/yodia-dev) | Desktop contributor source |
+| `yodia-dev` (private) | Desktop contributor source |
 | [evo-agent](https://github.com/SkyLaTry/evo-agent) | Default Yodia harness (Apache-2.0) |
 
 ---
