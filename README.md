@@ -54,12 +54,19 @@ Yodia Engine loads GGUFs via `ye-llama-server` (preferred) or stock `llama-serve
 
 ### Windows
 
+Needs Node.js ≥ 20 on PATH (the installer checks; `git` only for the
+auto-clone fallback — or run it from an extracted `yodia-smart-router-*-src.tar.gz`).
+
 ```powershell
-# After clone + npm ci / build — PATH shim helpers ship with the tree
-.\install.ps1
+.\install.ps1                 # stages the tree, builds, writes ysr.cmd shims + user PATH
+ysr engine update             # engine binary from the release CDN (CUDA > Vulkan > CPU)
+ysr serve                     # http://127.0.0.1:18765/v1
+ysr models pull-smoke         # optional smoke model
 ```
 
-See Release notes / CI for the Windows PATH + `bin.ysr` layout.
+Shims: `%LOCALAPPDATA%\yodia-smart-router\bin` · data home:
+`%USERPROFILE%\.yodia-smart-router`. EVO detects a running router at
+`127.0.0.1:18765` automatically — no EVO-side setup.
 
 ### Prism PQ2 / Flint notes
 

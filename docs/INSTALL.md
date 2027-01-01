@@ -14,7 +14,8 @@ From this repository root (Linux / macOS / Git Bash):
 ```
 
 This builds the router and writes the provider + Engine catalog models into
-the harness home (EVO: `~/.evo/agent/models.json` + MCP).
+the harness home (legacy EVO: `~/.evo/agent/models.json` + MCP; the current
+EVO discovers the router automatically — see [EVO usage](#evo-usage)).
 
 ### Windows PATH install (standalone CMD)
 
@@ -30,7 +31,11 @@ Layout (Hermes-style):
 - Shims on User PATH: `%LOCALAPPDATA%\yodia-smart-router\bin\ysr.cmd` (+ `yodia-smart-router.cmd`)
 - Data home: `%USERPROFILE%\.yodia-smart-router`
 
-Open a new terminal, then `ysr serve` / `ysr update --check`.
+Open a new terminal, then `ysr engine update` (fetches the matching engine
+binary from the release CDN — CUDA > Vulkan > CPU by GPU), `ysr serve` and
+optionally `ysr models pull-smoke`. `ysr update --check` checks the router
+itself. EVO detects a running router at `127.0.0.1:18765` automatically —
+no EVO-side setup.
 
 `package.json` also exposes npm bins `ysr` and `yodia-smart-router` after
 `npm link` / global install.
@@ -51,10 +56,16 @@ no default tinyllama preload). Idle unload defaults to **10 minutes**
 
 ## EVO usage
 
-1. `./install.sh --harness evo`
-2. Start router (above)
-3. In EVO: `/model` → provider **yodia-smart-router** → e.g. `engine/<your-gguf-id>`
-4. After importing new GGUFs: `node dist/router/src/cli.js harness sync evo`
+Current EVO (OpenCode-lineage, config in `~/.config/evo`) discovers YSR
+automatically — no sync step:
+
+1. Start the router (above) — it listens on `:18765`
+2. In EVO: `/model` → provider **yodia-smart-router** → e.g. `engine/<your-gguf-id>`
+
+`harness sync evo` / `install-into-evo.sh` write the legacy Prime-lineage
+home (`~/.evo/agent/models.json`) and apply only to older EVO installs. The
+other harness targets (pi/prime/hermes/openclaw/opencode/claude) are
+unchanged.
 
 ## Refresh after catalog changes
 
