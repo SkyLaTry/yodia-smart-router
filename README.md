@@ -68,6 +68,24 @@ Shims: `%LOCALAPPDATA%\yodia-smart-router\bin` · data home:
 `%USERPROFILE%\.yodia-smart-router`. EVO detects a running router at
 `127.0.0.1:18765` automatically — no EVO-side setup.
 
+### Standalone binaries (no Node.js needed)
+
+Every release also ships prebuilt `ysr` binaries (`ysr-linux-x64`,
+`ysr-windows-x64.exe`, `ysr-darwin-arm64`, … each with a `.sha256`) —
+compiled with Bun, zero runtime dependencies. The EVO **full-stack
+installer** uses them to set up router + GPU-matched engine + autostart in
+one command (from `SkyLaTry/evo-agent`):
+
+```powershell
+# Windows (PowerShell)
+irm https://github.com/SkyLaTry/evo-agent/releases/latest/download/install-fullstack.ps1 | iex
+```
+
+```sh
+# Linux / macOS (bash)
+curl -fsSL https://github.com/SkyLaTry/evo-agent/releases/latest/download/install-fullstack.sh | bash
+```
+
 ### Prism PQ2 / Flint notes
 
 - **PQ2_0 / PTQ1_0** (Prism-private ggml) need a PrismML `llama-server` — set `YSR_LLAMA_SERVER` (common: `~/.yodia-smart-router/bin/prism-llama-server`). Stock ExactPath refuses the type.

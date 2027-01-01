@@ -103,6 +103,12 @@ See [docs/DESKTOP-INTEGRATION.md](./docs/DESKTOP-INTEGRATION.md).
 - **Standalone:** LMS/Ollama optional. Models live in `~/.yodia-smart-router/models`
   (`models pull` / `pull-smoke`). Engine spawns `llama-server` via PATH /
   `YSR_LLAMA_SERVER` / on-disk LMS backends (app need not be running).
+  **Standalone binary:** `bun build --compile --target=bun-<os>-<arch> router/src/cli.ts`
+  (zero runtime deps — no `node_modules` needed at runtime); release assets
+  `ysr-<os>-<arch>[.exe]` + `.sha256` via `.github/workflows/release-binaries.yml`;
+  consumed by evo-agent's `install-fullstack.*` one-command installer (router +
+  engine + autostart). `ysr update` (git-based) is a no-op for binary installs —
+  binaries update by re-running the installer.
 
 ## Work Guidance
 

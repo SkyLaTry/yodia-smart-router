@@ -1,0 +1,117 @@
+name: Release binaries
+
+# Attaches prebuilt standalone YSR binaries to a release, so the full-stack
+# installers (SkyLaTry/evo-agent install-fullstack.*) can hand end users a
+# working router without Node.js, npm or a build step. The inference engines
+# (llama-server packs) ship separately as ysr-engine-* release assets and are
+# fetched by `ysr engine update` (GPU-matched, sha256-verified).
+#
+# Triggers: a published release, or manual dispatch for a tag.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.1.12"
+        required: true
+        type: string
+
+concurrency:
+  group: release-binaries-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        # Bun cross-compiles every target from one Linux runner; YSR has zero
+        # runtime dependencies, so no native-dep handling is needed.
+        target: [linux-x64, linux-arm64, windows-x64, windows-arm64, darwin-arm64, darwin-x64]
+    steps:
+      - name: Resolve release tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${GITHUB_REF_NAME:-}"
+          if [ "${GITHUB_EVENT_NAME}" != "release" ] || [ -z "$TAG" ]; then TAG="$INPUT_TAG"; fi
+          case "$TAG" in
+            v*) ;;
+            ?*) TAG="v$TAG" ;;
+            *) echo "No release tag: run via a published release, or pass inputs.tag." >&2; exit 1 ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # The YSR tree has no packageManager pin; this is the toolchain the
+          # standalone binaries are validated on.
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Build ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          EXT=""
+          case "$TARGET" in windows-*) EXT=".exe" ;; esac
+          bun build --compile --target="bun-$TARGET" router/src/cli.ts --outfile="ysr-$TARGET$EXT"
+          sha256sum "ysr-$TARGET$EXT" > "ysr-$TARGET$EXT.sha256"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ysr-${{ matrix.target }}
+          path: ysr-${{ matrix.target }}*
+          if-no-files-found: error
+
+  publish:
+    name: attach binaries to the release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Resolve release tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${GITHUB_REF_NAME:-}"
+          if [ "${GITHUB_EVENT_NAME}" != "release" ] || [ -z "$TAG" ]; then TAG="$INPUT_TAG"; fi
+          case "$TAG" in
+            v*) ;;
+            ?*) TAG="v$TAG" ;;
+            *) echo "No release tag: run via a published release, or pass inputs.tag." >&2; exit 1 ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ysr-*
+          path: release
+          merge-multiple: true
+
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release
+          ls -la
+          gh release upload "${{ steps.tag.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --clobber ysr-*
