@@ -44,7 +44,7 @@ npm install && npm run build
 npm run serve                              # http://127.0.0.1:18765/v1
 node dist/router/src/cli.js models pull-smoke   # TinyLlama → ~/.yodia-smart-router/models
 # or: node dist/router/src/cli.js models pull 'https://…/model.gguf'
-bash scripts/install-into-evo.sh           # optional — wire into EVO
+bash scripts/install-into-evo.sh           # optional — syncs model pickers (current EVO auto-detects; sync writes the legacy ~/.evo home)
 ```
 
 Point your harness provider `base_url` at `http://127.0.0.1:18765/v1`.  
@@ -72,8 +72,19 @@ Shims: `%LOCALAPPDATA%\yodia-smart-router\bin` · data home:
 
 Every release also ships prebuilt `ysr` binaries (`ysr-linux-x64`,
 `ysr-windows-x64.exe`, `ysr-darwin-arm64`, … each with a `.sha256`) —
-compiled with Bun, zero runtime dependencies. The EVO **full-stack
-installer** uses them to set up router + GPU-matched engine + autostart in
+compiled with Bun, zero runtime dependencies. Download one directly
+(Linux x64 shown):
+
+```sh
+curl -fsSL -O https://github.com/SkyLaTry/yodia-smart-router/releases/latest/download/ysr-linux-x64
+curl -fsSL -O https://github.com/SkyLaTry/yodia-smart-router/releases/latest/download/ysr-linux-x64.sha256
+sha256sum -c ysr-linux-x64.sha256
+chmod +x ysr-linux-x64 && ./ysr-linux-x64 serve   # http://127.0.0.1:18765/v1
+```
+
+Windows: download `ysr-windows-x64.exe` and verify with
+`Get-FileHash ysr-windows-x64.exe -Algorithm SHA256`. Or let the EVO
+**full-stack installer** set up router + GPU-matched engine + autostart in
 one command (from `SkyLaTry/evo-agent`):
 
 ```powershell
