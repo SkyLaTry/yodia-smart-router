@@ -5,7 +5,7 @@
 Do **not** report security issues through public Issues or Discussions.
 
 Use [GitHub private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability)
-on [`SkyLaTry/yodia-smart-router`](https://github.com/SkyLaTry/yodia-smart-router), or contact the maintainers listed on that repository.
+on [`SkyLaTry/yodia-smart-router`](https://github.com/SkyLaTry/yodia-smart-router) (Security tab → “Report a vulnerability”), or email [support@yodia.org](mailto:support@yodia.org).
 
 Please include:
 
