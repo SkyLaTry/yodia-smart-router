@@ -53,6 +53,12 @@ function walkGgufs(dir: string, out: string[], depth: number): void {
     return;
   }
   for (const e of entries) {
+    // Hidden entries are app-internal state, never user models — e.g.
+    // Magnitude's `.locks/d.removals` deletion quarantine and LMS's
+    // `.internal` config. Registering quarantine files put dead "models"
+    // in the catalog (2027-01-02). Explicit `models import <path>` still
+    // works for any file; this only shapes the automatic disk scan.
+    if (e.name.startsWith(".")) continue;
     const p = path.join(dir, e.name);
     if (e.isDirectory()) walkGgufs(p, out, depth - 1);
     else if (e.isFile() && e.name.toLowerCase().endsWith(".gguf")) {

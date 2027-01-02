@@ -145,6 +145,9 @@ function newestPeerStoreMtimeMs(root: string, maxDepth = 3): number {
       return;
     }
     for (const e of entries) {
+      // Hidden dirs are app-internal (Magnitude `.locks` quarantine, LMS
+      // `.internal`) — their churn must not force peer rescans or register.
+      if (e.name.startsWith(".")) continue;
       const p = path.join(dir, e.name);
       if (e.isDirectory()) {
         newest = Math.max(newest, mtimeMs(p));
